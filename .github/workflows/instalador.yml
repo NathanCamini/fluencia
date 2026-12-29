@@ -2,7 +2,11 @@ name: Instalador
 
 on:
   push:
-    branches: [main, "build/**", "claude/**"]
+    branches: [main, "build/**"]
+    paths-ignore: ["**.md", "docs/**"]
+  # O envio feito pelo Claude em uma issue não disparou o teste; a abertura do pull request pelo dono dispara.
+  pull_request:
+    branches: [main]
     paths-ignore: ["**.md", "docs/**"]
 
 # Só a publicação, que roda apenas na main, pode escrever no repositório.
