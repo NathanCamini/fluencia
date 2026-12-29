@@ -59,7 +59,7 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 
 Só o `Ctrl Alt Space` funciona com outro programa em foco. **Sempre visível**, **Configurações** e **Sair** ficam no ícone perto do relógio.
 
-Para mover a janela, arraste de qualquer ponto. Para redimensionar, arraste pela borda.
+Para mover a janela, arraste de qualquer ponto. Para redimensionar, arraste pela borda; o tamanho vale para todas as abas.
 
 O que mudou em cada versão está em [NOVIDADES.md](NOVIDADES.md).
 

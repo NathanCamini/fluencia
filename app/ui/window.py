@@ -252,8 +252,6 @@ class Page(QWidget):
     """Conteúdo de uma aba."""
 
     TITLE = ""
-    SIZE = QSize(720, 392)
-    MINIMUM = QSize(560, 370)
 
     shortcuts_changed = Signal()
 
@@ -270,7 +268,10 @@ class Page(QWidget):
 
 
 class MainWindow(Panel):
-    """Janela única com as abas. Cada aba guarda o próprio tamanho."""
+    """Janela única com as abas, do mesmo tamanho em todas elas."""
+
+    SIZE = QSize(940, 600)
+    MINIMUM = QSize(780, 480)
 
     selected = Signal(int)
 
@@ -307,7 +308,9 @@ class MainWindow(Panel):
                 self._shortcuts.append((shortcut, page, condition))
             page.shortcuts_changed.connect(self._refresh_shortcuts)
         self._open(settings.value("tab", 0, int) if len(pages) > settings.value("tab", 0, int) else 0)
+        self.setMinimumSize(self.MINIMUM.grownBy(self._margins()))
         self.place(self._saved_size(), 0.3)
+        self._keep_on_screen()
 
     @property
     def index(self) -> int:
@@ -323,9 +326,7 @@ class MainWindow(Panel):
             if not self.leaving(index):
                 self._mark_tab()
                 return False
-            self._save_size()
             self._open(index)
-            self._resize()
         self._mark_tab()
         self.page.opened()
         return True
@@ -335,7 +336,6 @@ class MainWindow(Panel):
         self._settings.setValue("tab", index)
         self._mark_tab()
         self._refresh_shortcuts()
-        self.setMinimumSize(self.page.MINIMUM.grownBy(self._margins()))
         self.setFocus()
         self.selected.emit(index)
 
@@ -348,21 +348,25 @@ class MainWindow(Panel):
             shortcut.setEnabled(page is self.page and condition())
 
     def _saved_size(self) -> QSize:
-        size = self._settings.value(f"size_{self.index}")
-        return (size if isinstance(size, QSize) else self.page.SIZE).expandedTo(self.page.MINIMUM)
+        size = self._settings.value("size")
+        if isinstance(size, QSize):
+            return size
+        # Até a versão 1.3.26, cada aba guardava o próprio tamanho: vale o maior.
+        size = self.SIZE
+        for i in range(len(self.pages)):
+            if isinstance(old := self._settings.value(f"size_{i}"), QSize):
+                size = size.expandedTo(old)
+        return size
 
-    def _save_size(self) -> None:
-        self._settings.setValue(f"size_{self.index}", self.card_size())
-
-    def _resize(self) -> None:
-        """Aplica o tamanho da aba e mantém a janela dentro da tela."""
-        self.resize(self._saved_size().grownBy(self._margins()))
+    def _keep_on_screen(self) -> None:
+        """Mantém a janela dentro da tela, mesmo que ela tenha sido guardada em outra maior."""
         screen = QApplication.screenAt(self.geometry().center()) or self.screen()
         area = screen.availableGeometry().marginsAdded(self._margins())
+        self.resize(self.size().boundedTo(area.size()))
         x = max(area.left(), min(self.x(), area.right() + 1 - self.width()))
         y = max(area.top(), min(self.y(), area.bottom() + 1 - self.height()))
         self.move(x, y)
 
     def save_geometry(self) -> None:
         super().save_geometry()
-        self._save_size()
+        self._settings.setValue("size", self.card_size())

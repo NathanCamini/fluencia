@@ -1,5 +1,9 @@
 # Novidades
 
+## 29 de dezembro de 2026: janela do mesmo tamanho em todas as abas
+
+- A janela não muda mais de tamanho ao trocar de aba: todas usam o maior tamanho. Se você redimensionar pela borda, o novo tamanho vale para todas e continua ao reabrir o app.
+
 ## 29 de dezembro de 2026: importar baralhos do Anki
 
 - **Importar baralho** (`I`) na aba Cartões, ou arraste o arquivo para a janela: `.apkg` e `.colpkg` de qualquer versão do Anki, `.txt`, `.csv` e `.tsv`.

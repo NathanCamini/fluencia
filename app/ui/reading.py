@@ -648,8 +648,6 @@ class ReadingPage(Page):
     """Leitura: biblioteca e leitor."""
 
     TITLE = "Leitura"
-    SIZE = QSize(860, 600)
-    MINIMUM = QSize(720, 440)
 
     def __init__(self, controller: ReadingController, cards: CardsController):
         super().__init__()

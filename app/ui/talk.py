@@ -19,8 +19,6 @@ class TalkPage(Page):
     """Conversa: a fala no topo, as sugestões em lista e as ações no rodapé."""
 
     TITLE = "Conversa"
-    SIZE = QSize(720, 398)
-    MINIMUM = QSize(560, 376)
 
     def __init__(self, controller: Controller):
         super().__init__()

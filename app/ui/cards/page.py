@@ -1,6 +1,5 @@
 from pathlib import Path
 
-from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QStackedWidget, QVBoxLayout
 
 from ...cards.controller import CardsController
@@ -17,8 +16,6 @@ class CardsPage(Page):
     """Cartões: baralhos, estudo e navegador."""
 
     TITLE = "Cartões"
-    SIZE = QSize(900, 600)
-    MINIMUM = QSize(780, 480)
 
     def __init__(self, cards: CardsController):
         super().__init__()
