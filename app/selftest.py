@@ -1,6 +1,7 @@
 """Fluencia.exe --self-test PASTA -> confere o programa empacotado e grava um relatório.
 
-Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 16 bits).
+Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 16 bits) e
+book.pdf, e OLLAMA_URL deve apontar para um Ollama simulado.
 """
 
 import ctypes
@@ -18,9 +19,10 @@ from PySide6.QtWidgets import QApplication
 
 from .audio import FRAME, Segmenter
 from .controller import State
+from .ui.shell import HISTORY, READING, TALK
 
 
-def schedule(controller, shell, history, tray, updater, folder: str) -> None:
+def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
     target = Path(folder)
     started = time.monotonic()
     opened = datetime.now()
@@ -36,15 +38,16 @@ def schedule(controller, shell, history, tray, updater, folder: str) -> None:
         try:
             assert not failed, "tempo esgotado"
             lines += _speech(controller, target / "speech.wav")
-            lines += _screens(controller, shell, history, target)
-            lines += _interaction(shell, history)
+            lines += _reading(reading, shell, target)
+            lines += _screens(controller, shell, target)
+            lines += _interaction(controller, shell)
             lines.append("OK")
         except Exception:
             lines.append(traceback.format_exc())
         (target / "report.txt").write_text("\n".join(lines), encoding="utf-8")
         if "FLUENCIA_TEST_UPDATE_API" in os.environ:
-            history.hide()
-            updater.found.connect(lambda _: shell.palette.update_button.click())
+            shell.open_tab(TALK)
+            updater.found.connect(lambda _: shell.main.update_button.click())
             updater.failed.connect(lambda message: (target / "update-error.txt").write_text(message, "utf-8"))
             updater.check(asked=True)
             return
@@ -52,6 +55,37 @@ def schedule(controller, shell, history, tray, updater, folder: str) -> None:
 
     timer.timeout.connect(step)
     timer.start()
+
+
+def _wait(condition, seconds: float = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "tempo esgotado na leitura"
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def _reading(reading, shell, target: Path) -> list[str]:
+    """Importa um PDF, traduz o livro e abre uma frase com o Ollama simulado do teste."""
+    assert shell.open_tab(READING)
+    results: list[tuple[int, str]] = []
+    reading.imported.connect(lambda book_id, error: results.append((book_id, error)))
+    shell.reading.library.import_file(target / "book.pdf")
+    _wait(lambda: results)
+    assert not results[0][1], results[0][1]
+    shell.reading.open_book(results[0][0])
+    reading.go(1)
+    _wait(lambda: reading.translation and reading.analysis)
+    shell.reading.reader.toggle_translation()
+    shell.reading.reader.toggle_tips()
+    QApplication.processEvents()
+    assert shell.main.grab().save(str(target / "leitura.png"))
+    _wait(lambda: all(book["translated"] == book["total"] for book in reading.books()))
+    marks = [mark.text for mark in reading.marks()]
+    assert marks, "nenhuma expressão marcada"
+    text = reading.text
+    shell.reading.show_library()
+    return [f"leitura: {text!r}, {reading.books()[0]['total']} frases traduzidas, expressões {marks}"]
 
 
 def _speech(controller, path: Path) -> list[str]:
@@ -77,7 +111,7 @@ def _speech(controller, path: Path) -> list[str]:
     return lines
 
 
-def _screens(controller, shell, history, target: Path) -> list[str]:
+def _screens(controller, shell, target: Path) -> list[str]:
     db = controller.db
     session = db.create_session("Férias na praia", "en", "inglês")
     db.add_utterance(session, "Last summer I have went to the beach.")
@@ -87,23 +121,21 @@ def _screens(controller, shell, history, target: Path) -> list[str]:
         "## Visão geral\nBoa narrativa.\n\n## Erros a corrigir\nLast summer ~~I have went~~ **I went**\n\n"
         "Com tempo definido, use o passado simples.",
     )
-    shell._on_transcript(["Last summer I went to the beach."], "Every morning we walked to the market and")
-    shell._on_suggestions(["bought fresh fruit.", "After that, we went swimming.", "What I liked most was…"])
-    history.open()
-    if not shell.window.isVisible():
-        shell.window.show()
-    QApplication.processEvents()
-    assert shell.palette.grab().save(str(target / "janela.png"))
-    assert history.grab().save(str(target / "historico.png"))
+    controller.transcript_changed.emit(["Last summer I went to the beach."], "Every morning we walked to")
+    controller.suggestions_changed.emit(["the market.", "After that, we went swimming.", "What I liked most was…"])
+    for index, name in ((TALK, "conversa"), (HISTORY, "historico")):
+        assert shell.open_tab(index)
+        QApplication.processEvents()
+        assert shell.main.grab().save(str(target / f"{name}.png"))
     screen = QApplication.primaryScreen()
-    screen.grabWindow(0).save(str(target / "tela.png"))
     return [f"tela: {screen.size().width()}x{screen.size().height()} escala {screen.devicePixelRatio()}"]
 
 
-def _interaction(shell, history) -> list[str]:
-    """Mouse e teclado de verdade: arrastar por um botão, ordem das janelas e atalho global."""
+def _interaction(controller, shell) -> list[str]:
+    """Mouse e teclado de verdade: arrastar, clicar nas abas, confirmar a saída da fala e atalho global."""
     user32 = ctypes.windll.user32
-    palette = shell.palette
+    window = shell.main
+    results = []
 
     def perform(action) -> None:
         """Roda a ação em outra thread, com a interface respondendo."""
@@ -123,12 +155,11 @@ def _interaction(shell, history) -> list[str]:
         time.sleep(0.15)
         for i in range(1, 11):
             if start != end:
-                user32.SetCursorPos(
-                    start.x() + (end.x() - start.x()) * i // 10, start.y() + (end.y() - start.y()) * i // 10
-                )
+                step = (end - start) * i / 10
+                user32.SetCursorPos(start.x() + step.x(), start.y() + step.y())
             time.sleep(0.04)
         user32.mouse_event(0x0004, 0, 0, 0, 0)
-        time.sleep(0.2)
+        time.sleep(0.3)
 
     def press(*keys: int) -> None:
         for key in keys:
@@ -141,49 +172,51 @@ def _interaction(shell, history) -> list[str]:
     def center(widget) -> QPoint:
         return widget.mapToGlobal(widget.rect().center())
 
-    def above(first, second) -> bool:
-        handle = user32.GetTopWindow(None)
-        while handle:
-            if handle in (int(first.winId()), int(second.winId())):
-                return handle == int(first.winId())
-            handle = user32.GetWindow(ctypes.c_void_p(handle), 2)
-        return False
+    def click(widget) -> None:
+        point = center(widget)
+        perform(lambda: mouse(point, point))
 
-    user32.GetTopWindow.restype = user32.GetWindow.restype = ctypes.c_void_p
-    results = []
-
-    def dragged(window, widget, name: str) -> None:
-        before, start = window.pos(), center(widget)
+    def dragged(widget, name: str) -> None:
+        before, start, tab = window.pos(), center(widget), window.index
         perform(lambda: mouse(start, start + QPoint(-40, 30)))
         moved = window.pos() - before
         assert abs(moved.x() + 40) < 15 and abs(moved.y() - 30) < 15, f"{name}: moveu {moved.toTuple()}"
+        assert window.index == tab, f"{name}: arrastar contou como clique"
         results.append(f"arrastar por {name}: ok")
 
-    history.hide()
-    palette.move(150, 60)
-    dragged(palette, palette.history, "um botão")
-    assert not history.isVisible(), "arrastar o botão contou como clique"
-    dragged(palette, palette.rows[1], "uma sugestão")
-    dragged(palette, palette.speech.viewport(), "a fala")
+    shell.open_tab(TALK)
+    window.move(120, 40)
+    dragged(window.tabs[READING], "uma aba")
+    dragged(shell.talk.rows[1], "uma sugestão")
+    dragged(shell.talk.speech.viewport(), "a fala")
+    click(window.tabs[HISTORY])
+    assert window.index == HISTORY, "o clique não abriu o histórico"
+    window.move(60, 20)
+    dragged(shell.history._detail.viewport(), "a avaliação")
 
-    point = center(palette.history)
-    perform(lambda: mouse(point, point))
-    assert history.isVisible() and above(history, palette), "o histórico não abriu na frente"
-    history.move(20, 230)
-    palette.move(150, 0)
-    dragged(history, history._detail.viewport(), "a avaliação")
-    dragged(history, history._list.viewport(), "a lista")
-    history.move(20, 230)
-    point = palette.mapToGlobal(QPoint(300, 45))
-    perform(lambda: mouse(point, point))
-    assert palette.isActiveWindow(), "o clique não ativou a janela principal"
-    assert above(history, palette), "o histórico foi para trás"
-    results.append("histórico na frente: ok")
+    shell.open_tab(TALK)
+    controller.state = State.LIVE  # sem microfone no servidor de testes, só o estado é simulado
+    stopped = []
+    controller.stop, original = lambda: stopped.append(True), controller.stop
+    for button, expected in (("reject_button", TALK), ("accept_button", READING)):
+
+        def answer(button=button) -> None:
+            dialog = QApplication.activeModalWidget()
+            point = center(getattr(dialog, button))
+            threading.Thread(target=mouse, args=(point, point), daemon=True).start()
+
+        QTimer.singleShot(1500, answer)
+        click(window.tabs[READING])
+        _wait(lambda: QApplication.activeModalWidget() is None, 20)
+        assert window.index == expected, f"{button}: abriu a aba {window.index}"
+    controller.state, controller.stop = State.IDLE, original
+    assert stopped == [True], "a conversa não foi encerrada"
+    results.append("confirmação ao sair da conversa: ok")
 
     hotkey = (0x11, 0x12, 0x20)
     perform(lambda: press(*hotkey))
-    assert not palette.isVisible() and not history.isVisible(), "o atalho não escondeu"
+    assert not window.isVisible(), "o atalho não escondeu"
     perform(lambda: press(*hotkey))
-    assert palette.isVisible() and palette.isActiveWindow(), "o atalho não trouxe a janela de volta"
+    assert window.isVisible() and window.isActiveWindow(), "o atalho não trouxe a janela de volta"
     results.append("atalho global: ok")
     return results

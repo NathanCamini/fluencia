@@ -5,7 +5,7 @@
 
 [Setup]
 AppId={{6C0B2B0E-7E0B-4B57-9C57-6B7E1F6B2A11}
-AppName=Fluência
+AppName=Fluencia
 AppVersion={#Version}
 AppPublisher=Nathan Camini
 DefaultDirName={localappdata}\Programs\Fluencia
@@ -34,17 +34,21 @@ Name: "startup"; Description: "Abrir junto com o Windows"; Flags: unchecked
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+; Atalhos das versões em que o nome tinha acento
+Type: files; Name: "{userprograms}\Flu*ncia.lnk"
+Type: files; Name: "{userdesktop}\Flu*ncia.lnk"
+Type: files; Name: "{userstartup}\Flu*ncia.lnk"
 
 [Files]
 Source: "..\dist\Fluencia\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\Fluência"; Filename: "{app}\Fluencia.exe"
-Name: "{userdesktop}\Fluência"; Filename: "{app}\Fluencia.exe"; Tasks: desktop
-Name: "{userstartup}\Fluência"; Filename: "{app}\Fluencia.exe"; Tasks: startup
+Name: "{userprograms}\Fluencia"; Filename: "{app}\Fluencia.exe"
+Name: "{userdesktop}\Fluencia"; Filename: "{app}\Fluencia.exe"; Tasks: desktop
+Name: "{userstartup}\Fluencia"; Filename: "{app}\Fluencia.exe"; Tasks: startup
 
 [Run]
-Filename: "{app}\Fluencia.exe"; Description: "Abrir o Fluência"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Fluencia.exe"; Description: "Abrir o Fluencia"; Flags: nowait postinstall skipifsilent
 ; Atualização pelo próprio app: reabre sem perguntar
 Filename: "{app}\Fluencia.exe"; Flags: nowait; Check: IsUpdate
 

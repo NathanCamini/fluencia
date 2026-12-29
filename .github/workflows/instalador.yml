@@ -21,7 +21,7 @@ jobs:
 
       - name: Definir a versão
         run: |
-          $version = "1.0.${{ github.run_number }}"
+          $version = "1.1.${{ github.run_number }}"
           "VERSION=$version" >> $env:GITHUB_ENV
           "VERSION = `"$version`"" | Set-Content app/version.py -Encoding utf8
 
@@ -49,7 +49,22 @@ jobs:
           $voice.Speak("Last summer I went to the beach with my family.")
           $voice.Dispose()
 
-          Start-Process dist/Fluencia-Instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          python -m pip install -q reportlab
+          python packaging/test/sample_book.py "$test\book.pdf"
+          Start-Process python "packaging/test/fake_ollama.py 11500" -WindowStyle Hidden
+          "OLLAMA_URL=http://127.0.0.1:11500" >> $env:GITHUB_ENV
+          $env:OLLAMA_URL = "http://127.0.0.1:11500"
+
+          # Instala por cima da última versão com o nome antigo, como em um PC já em uso.
+          Invoke-WebRequest "https://github.com/NathanCamini/fluencia/releases/download/v1.0.7/Fluencia-Instalador.exe" -OutFile old.exe
+          foreach ($setup in "old.exe", "dist/Fluencia-Instalador.exe") {
+            Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+            $links = [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs") |
+              ForEach-Object { Get-ChildItem $_ -Filter "Flu*.lnk" }
+            "atalhos após $setup`: $($links.Name -join ', ')"
+          }
+          if (($links.Name -join ",") -ne "Fluencia.lnk,Fluencia.lnk") { "Atalhos inesperados"; exit 1 }
+          (Get-Item "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe").VersionInfo | Format-List ProductName, FileDescription, ProductVersion
           $exe = "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe"
           foreach ($round in "primeira abertura", "segunda abertura") {
             $app = Start-Process $exe "--self-test `"$test`"" -PassThru
