@@ -21,7 +21,7 @@ jobs:
 
       - name: Definir a versão
         run: |
-          $version = "1.1.${{ github.run_number }}"
+          $version = "1.2.${{ github.run_number }}"
           "VERSION=$version" >> $env:GITHUB_ENV
           "VERSION = `"$version`"" | Set-Content app/version.py -Encoding utf8
 
@@ -77,6 +77,13 @@ jobs:
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
           $report = @(Get-Content test/report.txt -Encoding utf8)
           if ($report[-1] -ne "OK") { exit 1 }
+
+      - name: Importar os cartões no Anki
+        run: |
+          python -m venv anki
+          anki\Scripts\python -m pip install -q anki
+          anki\Scripts\python packaging/test/check_anki.py test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Testar a atualização pelo app
         run: |
