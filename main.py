@@ -47,7 +47,7 @@ def main() -> int:
 
     lock = QLockFile(str(DATA_DIR / "app.lock"))
     lock.setStaleLockTime(0)
-    if not lock.tryLock(100):
+    if not lock.tryLock(2000):  # depois de uma atualização, o anterior pode estar terminando de fechar
         QMessageBox.information(None, "Fluencia", "O Fluencia já está aberto na bandeja do sistema.")
         return 0
 
@@ -86,10 +86,13 @@ def main() -> int:
             tray.warn(f"Fluencia atualizado para a versão {VERSION}.")
     hotkey.start(cfg.hotkey)
     shell.window.show()
-    return app.exec()
+    code = app.exec()
+    lock.unlock()
+    # Sai daqui mesmo: não espera chamadas de rede ou de transcrição em andamento, nem o motor de páginas,
+    # que leva vários segundos para se desmontar.
+    logging.shutdown()
+    os._exit(code)
 
 
 if __name__ == "__main__":
-    code = main()
-    logging.shutdown()
-    os._exit(code)  # não espera chamadas de rede ou de transcrição em andamento
+    sys.exit(main())

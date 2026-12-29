@@ -75,6 +75,7 @@ jobs:
             if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; $stuck = $true }
             Get-Content test/stuck.txt -ErrorAction SilentlyContinue | Select-Object -First 40
             if ($stuck) { break }
+            "encerrou $([math]::Round(($app.ExitTime - (Get-Item test/report.txt).LastWriteTime).TotalSeconds, 1)) s depois de pedir para sair"
             Get-Content test/report.txt -Encoding utf8 -ErrorAction SilentlyContinue
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
@@ -118,7 +119,8 @@ jobs:
           "arquivos trocados às $((Get-Item $exe).LastWriteTime.ToString('HH:mm:ss')), versão $(Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String '^version')"
           Get-Process Fluencia-Instalador* -ErrorAction SilentlyContinue | Select-Object Name, Id
           Stop-Process $server
-          if ($failed -or @($new).Count -ne 1) { exit 1 }
+          $opened = Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String "^version=$env:VERSION"
+          if ($failed -or @($new).Count -ne 1 -or -not $opened -or @($new)[0].StartTime -lt $old.ExitTime) { exit 1 }
           Stop-Process $new
 
       - uses: actions/upload-artifact@v4
