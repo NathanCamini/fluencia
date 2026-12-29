@@ -18,7 +18,8 @@ def _threads() -> int:
 
 
 class Transcriber:
-    def __init__(self, name: str, device: str):
+    def __init__(self, name: str, device: str, on_download: Callable[[], None] = lambda: None):
+        self._on_download = on_download
         if device == "cuda":
             try:
                 self._model = self._load(name, "cuda", "auto")
@@ -27,9 +28,13 @@ class Transcriber:
                 log.exception("CUDA indisponível; usando CPU")
         self._model = self._load(name, "cpu", "int8")
 
-    @staticmethod
-    def _load(name: str, device: str, compute: str) -> WhisperModel:
-        model = WhisperModel(name, device=device, compute_type=compute, cpu_threads=_threads())
+    def _load(self, name: str, device: str, compute: str) -> WhisperModel:
+        options = {"device": device, "compute_type": compute, "cpu_threads": _threads()}
+        try:  # abre sem internet quando o modelo já foi baixado
+            model = WhisperModel(name, local_files_only=True, **options)
+        except Exception:
+            self._on_download()
+            model = WhisperModel(name, **options)
         segments, _ = model.transcribe(np.zeros(SAMPLE_RATE, np.float32), language="en")
         list(segments)  # aquece o modelo e valida o dispositivo
         return model
@@ -53,7 +58,10 @@ class Transcriber:
 class SttWorker:
     """Uma thread: frases completas em ordem e, quando não há nenhuma, a prévia mais recente."""
 
-    def __init__(self, cfg: Config, on_ready: Callable[[str], None]):
+    def __init__(
+        self, cfg: Config, on_ready: Callable[[str], None], on_download: Callable[[], None]
+    ):
+        self._on_download = on_download
         self._cfg = cfg
         self._on_ready = on_ready
         self._jobs: deque = deque()
@@ -99,10 +107,14 @@ class SttWorker:
     def _run(self) -> None:
         cfg = self._cfg
         try:
-            self._engine = Transcriber(cfg.whisper_model, cfg.whisper_device)
+            self._engine = Transcriber(cfg.whisper_model, cfg.whisper_device, self._on_download)
             if cfg.live_model:
                 same = cfg.live_model == cfg.whisper_model
-                self._live = self._engine if same else Transcriber(cfg.live_model, cfg.whisper_device)
+                self._live = (
+                    self._engine
+                    if same
+                    else Transcriber(cfg.live_model, cfg.whisper_device, self._on_download)
+                )
         except Exception as exc:
             log.exception("Falha ao carregar o Whisper")
             self._on_ready(str(exc) or type(exc).__name__)

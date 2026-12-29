@@ -35,6 +35,11 @@ class LLM:
         self.realtime = providers.create(cfg.realtime_provider, cfg.realtime_model, cfg)
         self.reviewer = providers.create(cfg.review_provider, cfg.review_model, cfg)
 
+    def prepare(self, on_status: Callable[[str], None]) -> None:
+        for provider in (self.realtime, self.reviewer):
+            if isinstance(provider, providers.Ollama):
+                provider.prepare(on_status)
+
     def warm_up(self) -> None:
         self.realtime.warm_up()
 

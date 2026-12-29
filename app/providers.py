@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -105,6 +106,51 @@ class Ollama:
         if reason != "stop" or not text:
             raise AIError(INCOMPLETE)
         return text
+
+    def _installed(self) -> bool:
+        with self._open("/api/tags", None, 5) as response:
+            names = {m.get("name") for m in json.load(response).get("models", [])}
+        return bool(names & {self.model, f"{self.model}:latest"})
+
+    @staticmethod
+    def _launch() -> None:
+        programs = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Ollama"
+        app, command = programs / "ollama app.exe", shutil.which("ollama")
+        if app.exists():
+            subprocess.Popen([str(app)])
+        elif command:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(
+                [command, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        else:
+            raise AIError("Falta instalar o Ollama. Baixe em ollama.com/download e tente de novo.")
+
+    def prepare(self, on_status: Callable[[str], None]) -> None:
+        """Abre o Ollama se preciso e baixa o modelo na primeira vez."""
+        try:
+            installed = self._installed()
+        except AIError:
+            on_status("Abrindo o Ollama…")
+            self._launch()
+            deadline = time.monotonic() + 40
+            while True:
+                time.sleep(1)
+                try:
+                    installed = self._installed()
+                    break
+                except AIError:
+                    if time.monotonic() > deadline:
+                        raise
+        if installed:
+            return
+        on_status("Baixando a IA, só nesta primeira vez…")
+        for _, done, total in self.pull():
+            if total:
+                on_status(f"Baixando a IA, só nesta primeira vez: {done * 100 // total}%")
 
     def pull(self) -> Iterator[tuple[str, int, int]]:
         """Baixa o modelo; se já existir, apenas confere."""

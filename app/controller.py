@@ -37,6 +37,8 @@ class Controller(QObject):
 
     # Das threads de trabalho para a thread principal
     _ready = Signal(str)
+    _progress = Signal(str)
+    _prepared = Signal(str)
     _audio = Signal(int, object)
     _preview_audio = Signal(int, object)
     _preview_text = Signal(int, str)
@@ -53,14 +55,18 @@ class Controller(QObject):
         super().__init__()
         self.db = db
         self.state = State.LOADING
+        self.last_message = ""
         self.reviewing: set[int] = set()
         self._cfg = cfg
         self._token = 0  # identifica a sessão; resultados de sessões antigas são ignorados
         self._suggesting = False
+        self._ai_ready = False
         self._reset()
 
         queued = Qt.ConnectionType.QueuedConnection
         self._ready.connect(self._on_ready, queued)
+        self._progress.connect(self._on_progress, queued)
+        self._prepared.connect(self._on_prepared, queued)
         self._audio.connect(self._on_audio, queued)
         self._preview_audio.connect(self._on_preview_audio, queued)
         self._preview_text.connect(self._on_preview_text, queued)
@@ -75,7 +81,11 @@ class Controller(QObject):
 
         self._llm = LLM(cfg)
         self._mic = AudioCapture(cfg.pause_ms, cfg.input_device)
-        self._stt = SttWorker(cfg, self._ready.emit)
+        self._stt = SttWorker(
+            cfg,
+            self._ready.emit,
+            lambda: self._progress.emit("Baixando o modelo de voz, só nesta primeira vez…"),
+        )
 
     @property
     def live_session_id(self) -> int | None:
@@ -91,6 +101,9 @@ class Controller(QObject):
 
     def start(self) -> None:
         if self.state is not State.IDLE:
+            return
+        if not self._ai_ready:
+            self._prepare()
             return
         self._token += 1
         token = self._token
@@ -170,13 +183,35 @@ class Controller(QObject):
 
     def _set(self, state: State, message: str) -> None:
         self.state = state
+        self.last_message = message
         self.state_changed.emit(state, message)
 
     def _on_ready(self, error: str) -> None:
         if error:
             self._set(State.LOADING, f"Não foi possível carregar o modelo de voz: {error}")
         else:
-            self._set(State.IDLE, "Pronto")
+            self._prepare()
+
+    def _prepare(self) -> None:
+        self._set(State.LOADING, "Preparando a IA…")
+
+        def work():
+            try:
+                self._llm.prepare(self._progress.emit)
+                self._prepared.emit("")
+            except Exception as exc:
+                log.exception("Falha ao preparar a IA")
+                self._prepared.emit(describe_error(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_progress(self, message: str) -> None:
+        if self.state is State.LOADING:
+            self._set(State.LOADING, message)
+
+    def _on_prepared(self, error: str) -> None:
+        self._ai_ready = not error
+        self._set(State.IDLE, error or "Pronto")
 
     def _on_audio_error(self, token: int, message: str) -> None:
         if token == self._token and self.state is not State.IDLE:

@@ -1,0 +1,67 @@
+name: Instalador
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["build/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Gerar o programa
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          pyinstaller --noconfirm packaging/fluencia.spec
+          "{0:N0} MB" -f ((Get-ChildItem dist/Fluencia -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Gerar o instalador
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+          & $iscc /Qp "/DVersion=$version" packaging\fluencia.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item dist/Fluencia-Instalador.exe | Select-Object Name, Length
+
+      - name: Instalar e testar
+        run: |
+          $test = New-Item -ItemType Directory -Force test
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, "Sixteen", "Mono")
+          $voice.SetOutputToWaveFile("$test\speech.wav", $format)
+          $voice.Speak("Last summer I went to the beach with my family.")
+          $voice.Dispose()
+
+          Start-Process dist/Fluencia-Instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe"
+          $app = Start-Process $exe "--self-test `"$test`"" -PassThru
+          if (-not $app.WaitForExit(720000)) { $app.Kill(); "O programa não terminou o teste" }
+          Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
+          $report = Get-Content test/report.txt -Encoding utf8
+          $report
+          if ($report[-1] -ne "OK") { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teste
+          path: test/
+          retention-days: 7
+
+      - name: Publicar a versão
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create ${{ github.ref_name }} dist/Fluencia-Instalador.exe --title "Fluência ${{ github.ref_name }}" --notes "Baixe e execute **Fluencia-Instalador.exe**. Para atualizar, basta executar por cima."

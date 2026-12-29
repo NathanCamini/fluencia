@@ -1,4 +1,5 @@
 import html
+import subprocess
 from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, QSize, Qt, QTimer
@@ -37,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .config import ENV_FILE
 from .controller import Controller, State
 
 ACCENT, TEXT, SOFT, MUTED = "#4cc2ff", "#f3f3f3", "#b8b8b8", "#a8a8a8"
@@ -876,6 +878,7 @@ class Tray(QSystemTrayIcon):
         on_top.setCheckable(True)
         on_top.setChecked(shell.on_top)
         on_top.toggled.connect(shell.set_on_top)
+        self._menu.addAction("Configurações", lambda: subprocess.Popen(["notepad.exe", str(ENV_FILE)]))
         self._menu.addSeparator()
         self._menu.addAction("Sair", QApplication.quit)
         self.setContextMenu(self._menu)

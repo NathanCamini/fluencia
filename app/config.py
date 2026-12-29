@@ -1,4 +1,6 @@
 import os
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,6 +9,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share") / "Fluencia"
 SAMPLE_RATE = 16_000
+
+# No programa instalado, a configuração fica junto do histórico e sobrevive às atualizações.
+ENV_FILE = (DATA_DIR if getattr(sys, "frozen", False) else ROOT) / ".env"
 
 REALTIME_MODELS = {
     "ollama": "gemma4:e2b-it-qat",
@@ -58,7 +63,10 @@ class Config:
 
 
 def load_config() -> Config:
-    load_dotenv(ROOT / ".env", encoding="utf-8-sig")
+    if not ENV_FILE.exists() and (ROOT / ".env.example").exists():
+        ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / ".env.example", ENV_FILE)
+    load_dotenv(ENV_FILE, encoding="utf-8-sig")
 
     def env(name: str, default: str = "") -> str:
         return (os.environ.get(name) or default).strip()
