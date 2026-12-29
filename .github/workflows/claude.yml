@@ -1,0 +1,60 @@
+name: Claude nas issues
+
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+
+jobs:
+  claude:
+    # O repositório é público, então só o dono dispara: ao abrir uma issue, ao pôr a etiqueta "claude" na issue
+    # de outra pessoa ou ao comentar "@claude" em uma issue ou em um pull request.
+    if: >-
+      (github.event.action == 'opened' && github.event.issue.user.login == 'NathanCamini') ||
+      (github.event.action == 'labeled' && github.event.label.name == 'claude' &&
+      github.event.issue.user.login != 'NathanCamini' && github.event.sender.login == 'NathanCamini') ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
+      github.event.comment.user.login == 'NathanCamini')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency: claude-${{ github.event.issue.number }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+
+      # Deixa o app pronto para o Claude conferir o próprio trabalho com packaging/test/telas.py.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Preparar o app
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libnss3 libxkbcommon0 libxkbfile1 libdbus-1-3 libfontconfig1 \
+            libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2t64
+          python -m pip install -q -r requirements.txt pyflakes
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          track_progress: "true"
+          label_trigger: claude
+          additional_permissions: |
+            actions: read
+          settings: |
+            {"permissions": {"deny": ["Edit(.github/**)"]}}
+          claude_args: >-
+            --allowedTools "Bash(python -m pyflakes:*),Bash(python packaging/test/telas.py:*)"
+          prompt: |
+            Responda sempre em português do Brasil e siga o CLAUDE.md.
+            Faça o que a issue ou o comentário pede, só isso, no ramo já criado para você.
+            Se o pedido estiver ambíguo ou exigir uma decisão do dono, comente as dúvidas e pare, sem escrever código.
+            Se pedirem mudança em .github/, explique no comentário o que mudar, sem alterar os arquivos.
+            Antes de enviar, rode as verificações do CLAUDE.md. No comentário final, diga em poucas linhas o que mudou,
+            o que você testou e o que falta conferir no Windows.
