@@ -46,6 +46,52 @@ CREATE TABLE IF NOT EXISTS analyses (
     result  TEXT NOT NULL,
     PRIMARY KEY (book_id, text)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS decks (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    options TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY,
+    guid        TEXT NOT NULL UNIQUE,
+    kind        TEXT NOT NULL,
+    front       TEXT NOT NULL,
+    back        TEXT NOT NULL,
+    tags        TEXT NOT NULL,
+    modified_at INTEGER NOT NULL,
+    anki_id     INTEGER
+);
+CREATE TABLE IF NOT EXISTS cards (
+    id           INTEGER PRIMARY KEY,
+    note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    side         INTEGER NOT NULL,
+    deck_id      INTEGER NOT NULL REFERENCES decks(id),
+    kind         INTEGER NOT NULL DEFAULT 0,
+    due          INTEGER NOT NULL,
+    interval     INTEGER NOT NULL DEFAULT 0,
+    ease         REAL NOT NULL DEFAULT 0,
+    step         INTEGER NOT NULL DEFAULT 0,
+    reps         INTEGER NOT NULL DEFAULT 0,
+    lapses       INTEGER NOT NULL DEFAULT 0,
+    suspended    INTEGER NOT NULL DEFAULT 0,
+    buried_until INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (note_id, side)
+);
+CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id, kind, due);
+CREATE TABLE IF NOT EXISTS reviews (
+    id            INTEGER PRIMARY KEY,
+    card_id       INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+    day           INTEGER NOT NULL,
+    rating        INTEGER NOT NULL,
+    kind          INTEGER NOT NULL,
+    interval      INTEGER NOT NULL,
+    last_interval INTEGER NOT NULL,
+    ease          REAL NOT NULL,
+    duration_ms   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_day ON reviews(day);
+CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id);
 """
 
 
@@ -64,6 +110,10 @@ class Database:
         self._db.executescript(SCHEMA)
         # Sobras de um encerramento abrupto antes da primeira fala
         self._db.execute("DELETE FROM sessions WHERE id NOT IN (SELECT session_id FROM utterances)")
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._db
 
     def create_session(self, topic: str, code: str, name: str) -> int:
         return self._db.execute(
