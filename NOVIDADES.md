@@ -1,8 +1,31 @@
 # Novidades
 
-## 29 de dezembro de 2026
+## 29 de dezembro de 2026: aba Leitura
 
-- **Atualizar pelo app.** Quando há versão nova, o Fluência avisa e mostra o botão **Atualizar** na janela principal. Um clique baixa, instala e reabre o app. O histórico e as configurações são mantidos.
+O projeto lendo_idiomas agora faz parte do Fluencia, que passa a ter uma janela única com três abas: **Conversa**, **Leitura** e **Histórico** (`Ctrl 1`, `Ctrl 2` e `Ctrl 3`). Cada aba guarda o próprio tamanho.
+
+### Leitura
+
+- Arraste um livro em PDF para a aba, ou use **Adicionar PDF** (`Ctrl O`). O idioma é detectado pelo texto, e você pode escolhê-lo antes.
+- O livro inteiro é traduzido em segundo plano, a partir do ponto em que você está. Dá para pausar e retomar, e a tradução continua de onde parou ao reabrir o app.
+- Leia uma frase ou um parágrafo por vez. As expressões ficam sublinhadas com pontinhos coloridos: clique para ver o significado.
+- **Ver tradução** (`T`) e **Dicas** (`D`) aparecem só quando você pede.
+- Livros, posição, traduções e dicas ficam no mesmo banco de dados do histórico.
+
+### Conversa e leitura
+
+- Ao ir para a Leitura com uma sessão de fala aberta, o Fluencia pergunta se você quer encerrar. Se confirmar, o microfone desliga e a sessão é salva.
+- A tradução do livro espera enquanto você conversa ou avalia uma sessão.
+
+### Inteligência artificial
+
+- Tudo continua local, com o Ollama. Em **Configurações**, as duas partes também aceitam Gemini, Claude e ChatGPT com a sua chave.
+- `BOOK_PROVIDER` e `BOOK_MODEL` definem a IA que traduz o livro. Vazios, usam a mesma das sugestões.
+- Com uma IA paga, a tradução do livro inteiro só começa quando você clica em **Traduzir livro**.
+
+## 29 de dezembro de 2026: atualização pelo app
+
+- **Atualizar pelo app.** Quando há versão nova, o Fluencia avisa e mostra o botão **Atualizar** na janela principal. Um clique baixa, instala e reabre o app. O histórico e as configurações são mantidos.
 - O app procura versões novas ao abrir e a cada 6 horas. Para procurar na hora, clique com o botão direito no ícone perto do relógio e escolha **Procurar atualização**.
 - A atualização só começa fora de uma sessão, de uma avaliação ou de uma edição.
 
@@ -16,9 +39,9 @@
 
 ### Atalho global
 
-- `Ctrl Alt Space` mostra ou esconde o Fluência de qualquer programa. Esconder não encerra a sessão: o microfone continua ouvindo.
+- `Ctrl Alt Space` mostra ou esconde o Fluencia de qualquer programa. Esconder não encerra a sessão: o microfone continua ouvindo.
 - Para trocar, clique com o botão direito no ícone perto do relógio, abra **Configurações** e mude `HOTKEY`, por exemplo `HOTKEY=ctrl+shift+f`. Vazio desliga.
-- Se outro programa já usar a combinação, o Fluência avisa ao abrir.
+- Se outro programa já usar a combinação, o Fluencia avisa ao abrir.
 
 ### Pausa
 

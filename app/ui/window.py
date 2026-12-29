@@ -1,0 +1,332 @@
+from collections.abc import Callable
+
+from PySide6.QtCore import QEvent, QMargins, QObject, QPoint, QPointF, QSettings, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractSlider,
+    QApplication,
+    QDialog,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QStackedWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .widgets import ActionButton, TabButton, label, separator
+
+
+def _card(window: QWidget, margin: int) -> QVBoxLayout:
+    """Fundo arredondado com sombra; devolve o layout do conteúdo."""
+    window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    surface = QFrame()
+    surface.setObjectName("surface")
+    surface.setMouseTracking(True)
+    shadow = QGraphicsDropShadowEffect(blurRadius=30, color=QColor(0, 0, 0, 130))
+    shadow.setOffset(0, 6)
+    surface.setGraphicsEffect(shadow)
+    content = QWidget()  # irmão do fundo: o efeito de sombra não redesenha o texto
+    content.setMouseTracking(True)
+    grid = QGridLayout(window)
+    grid.setContentsMargins(*[margin] * 4)
+    grid.addWidget(surface, 0, 0)
+    grid.addWidget(content, 0, 0)
+    body = QVBoxLayout(content)
+    body.setContentsMargins(1, 1, 1, 1)
+    body.setSpacing(0)
+    return body
+
+
+class Panel(QWidget):
+    """Janela sem moldura, com cantos arredondados e sombra. O WindowMover a arrasta e redimensiona."""
+
+    MARGIN = 22  # espaço transparente ocupado pela sombra
+    EDGE = 7
+
+    def __init__(self, settings: QSettings, key: str, on_top: bool):
+        super().__init__()
+        self._settings, self._key = settings, key
+        self.setWindowTitle("Fluencia")
+        self.setWindowFlags(self._flags(on_top))
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.body = _card(self, self.MARGIN)
+
+    @staticmethod
+    def _flags(on_top: bool) -> Qt.WindowType:
+        flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+        return flags | Qt.WindowType.WindowStaysOnTopHint if on_top else flags
+
+    def set_on_top(self, on_top: bool) -> None:
+        visible = self.isVisible()
+        self.setWindowFlags(self._flags(on_top))
+        if visible:
+            self.show()
+
+    def place(self, size: QSize, vertical: float) -> None:
+        """Volta à última posição, se ainda estiver em uma tela, ou centraliza na horizontal."""
+        self.resize(size.grownBy(self._margins()))
+        position = self._settings.value(f"{self._key}_position")
+        if position is not None and QApplication.screenAt(position + QPoint(80, 60)):
+            self.move(position)
+            return
+        area = QApplication.primaryScreen().availableGeometry()
+        free = area.height() - self.height()
+        self.move(area.center().x() - self.width() // 2, area.top() + int(free * vertical))
+
+    def save_geometry(self) -> None:
+        self._settings.setValue(f"{self._key}_position", self.pos())
+        self._settings.setValue(f"{self._key}_size", self.card_size())
+
+    def _margins(self) -> QMargins:
+        return QMargins(*[self.MARGIN] * 4)
+
+    def card_size(self) -> QSize:
+        """Tamanho visível, sem a sombra."""
+        return self.size().shrunkBy(self._margins())
+
+    def edges_at(self, pos: QPoint) -> Qt.Edge:
+        card = self.rect().adjusted(*[self.MARGIN] * 2, *[-self.MARGIN] * 2)
+        edges = Qt.Edge(0)
+        if abs(pos.x() - card.left()) <= self.EDGE:
+            edges |= Qt.Edge.LeftEdge
+        elif abs(pos.x() - card.right()) <= self.EDGE:
+            edges |= Qt.Edge.RightEdge
+        if abs(pos.y() - card.top()) <= self.EDGE:
+            edges |= Qt.Edge.TopEdge
+        elif abs(pos.y() - card.bottom()) <= self.EDGE:
+            edges |= Qt.Edge.BottomEdge
+        return edges
+
+    def mouseMoveEvent(self, event) -> None:
+        edges = self.edges_at(event.position().toPoint())
+        horizontal = bool(edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge))
+        vertical = bool(edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge))
+        if horizontal and vertical:
+            falling = edges in (
+                Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
+                Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
+            )
+            shape = Qt.CursorShape.SizeFDiagCursor if falling else Qt.CursorShape.SizeBDiagCursor
+        elif horizontal:
+            shape = Qt.CursorShape.SizeHorCursor
+        elif vertical:
+            shape = Qt.CursorShape.SizeVerCursor
+        else:
+            shape = Qt.CursorShape.ArrowCursor
+        self.setCursor(shape)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.setFocus()  # nenhum botão começa selecionado
+
+    def closeEvent(self, event) -> None:
+        event.ignore()
+        self.hide()
+
+
+class WindowMover(QObject):
+    """Arrastar a partir de qualquer ponto move a janela; clicar sem arrastar segue normal."""
+
+    def __init__(self, app: QApplication):
+        super().__init__(app)
+        self._target: QWidget | None = None
+        self._origin = QPoint()
+        self._stamp = -1
+        app.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            return self._press(watched, event)
+        if kind == QEvent.Type.MouseButtonRelease:
+            self._target = None
+        elif kind == QEvent.Type.MouseMove and self._target is not None:
+            return self._move(event)
+        return False
+
+    def _press(self, watched, event) -> bool:
+        if not isinstance(watched, QWidget) or event.timestamp() == self._stamp:
+            return False  # o mesmo clique, repassado ao elemento de fora
+        self._stamp, self._target = event.timestamp(), None
+        window = watched.window()
+        if not isinstance(window, Panel):
+            return False
+        position = event.globalPosition().toPoint()
+        edges = window.edges_at(window.mapFromGlobal(position))
+        if edges:
+            window.windowHandle().startSystemResize(edges)
+            return True
+        editing = isinstance(watched.parent(), QTextBrowser) and not watched.parent().isReadOnly()
+        if not isinstance(watched, QAbstractSlider) and not editing:
+            self._target, self._origin = watched, position
+        return False
+
+    def _move(self, event) -> bool:
+        distance = (event.globalPosition().toPoint() - self._origin).manhattanLength()
+        if event.buttons() & Qt.MouseButton.LeftButton and distance >= QApplication.startDragDistance():
+            target, self._target = self._target, None
+            # Solta o elemento fora dele, para que um botão arrastado não conte como clicado.
+            release = QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(-1, -1),
+                event.globalPosition(),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(target, release)
+            target.window().windowHandle().startSystemMove()
+        return True  # sem isto, o arraste selecionaria texto ou itens
+
+
+class ConfirmDialog(QDialog):
+    """Caixa de confirmação no visual do app."""
+
+    def __init__(self, parent: QWidget, title: str, text: str, accept: str, reject: str):
+        # Sem StaysOnTop, no Windows a caixa abre atrás de uma janela "sempre visível".
+        flags = Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
+        super().__init__(parent, flags | Qt.WindowType.WindowStaysOnTopHint)
+        self.setWindowTitle("Fluencia")
+        body = _card(self, 22)
+        body.setContentsMargins(22, 20, 14, 12)
+        heading = label(title, "title")
+        heading.setStyleSheet("font-size: 16px; font-weight: 600;")
+        message = label(text)
+        message.setMinimumWidth(360)
+        self.accept_button = ActionButton(accept, strong=True)
+        self.accept_button.clicked.connect(self.accept)
+        self.reject_button = ActionButton(reject, "Esc")
+        self.reject_button.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.accept_button)
+        buttons.addWidget(self.reject_button)
+        body.addWidget(heading)
+        body.addSpacing(8)
+        body.addWidget(message)
+        body.addSpacing(16)
+        body.addLayout(buttons)
+
+
+class Page(QWidget):
+    """Conteúdo de uma aba."""
+
+    TITLE = ""
+    SIZE = QSize(720, 392)
+    MINIMUM = QSize(560, 370)
+
+    shortcuts_changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setMouseTracking(True)
+
+    def shortcuts(self) -> list[tuple[str, Callable[[], None], Callable[[], bool]]]:
+        """Tecla, ação e a condição em que ela vale enquanto a aba está aberta."""
+        return []
+
+    def opened(self) -> None:
+        """Chamado quando a aba aparece."""
+
+
+class MainWindow(Panel):
+    """Janela única com as abas. Cada aba guarda o próprio tamanho."""
+
+    selected = Signal(int)
+
+    def __init__(self, settings: QSettings, on_top: bool, pages: list[Page]):
+        super().__init__(settings, "window", on_top)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.pages = pages
+        self.leaving: Callable[[int], bool] = lambda _index: True  # autoriza a troca de aba
+        self._shortcuts: list[tuple[QShortcut, Page, Callable[[], bool]]] = []
+
+        self.tabs = [TabButton(page.TITLE, f"Ctrl {i}") for i, page in enumerate(pages, 1)]
+        self.update_button = ActionButton("Atualizar", strong=True)
+        self.update_button.hide()
+        header = QHBoxLayout()
+        header.setContentsMargins(10, 8, 10, 8)
+        header.setSpacing(4)
+        for tab in self.tabs:
+            header.addWidget(tab)
+        header.addStretch(1)
+        header.addWidget(self.update_button)
+        self._stack = QStackedWidget()
+        for page in pages:
+            self._stack.addWidget(page)
+        self.body.addLayout(header)
+        self.body.addWidget(separator())
+        self.body.addWidget(self._stack, 1)
+
+        for i, tab in enumerate(self.tabs):
+            tab.clicked.connect(lambda _checked, i=i: self.select(i))
+            QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, activated=lambda i=i: self.select(i))
+        for page in pages:
+            for keys, action, condition in page.shortcuts():
+                shortcut = QShortcut(QKeySequence(keys), self, activated=action)
+                self._shortcuts.append((shortcut, page, condition))
+            page.shortcuts_changed.connect(self._refresh_shortcuts)
+        self._open(settings.value("tab", 0, int) if len(pages) > settings.value("tab", 0, int) else 0)
+        self.place(self._saved_size(), 0.3)
+
+    @property
+    def index(self) -> int:
+        return self._stack.currentIndex()
+
+    @property
+    def page(self) -> Page:
+        return self.pages[self.index]
+
+    def select(self, index: int) -> bool:
+        """Troca de aba, se quem está aberto permitir."""
+        if index != self.index:
+            if not self.leaving(index):
+                self._mark_tab()
+                return False
+            self._save_size()
+            self._open(index)
+            self._resize()
+        self._mark_tab()
+        self.page.opened()
+        return True
+
+    def _open(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        self._settings.setValue("tab", index)
+        self._mark_tab()
+        self._refresh_shortcuts()
+        self.setMinimumSize(self.page.MINIMUM.grownBy(self._margins()))
+        self.setFocus()
+        self.selected.emit(index)
+
+    def _mark_tab(self) -> None:
+        for i, tab in enumerate(self.tabs):
+            tab.setChecked(i == self.index)
+
+    def _refresh_shortcuts(self) -> None:
+        for shortcut, page, condition in self._shortcuts:
+            shortcut.setEnabled(page is self.page and condition())
+
+    def _saved_size(self) -> QSize:
+        size = self._settings.value(f"size_{self.index}")
+        return (size if isinstance(size, QSize) else self.page.SIZE).expandedTo(self.page.MINIMUM)
+
+    def _save_size(self) -> None:
+        self._settings.setValue(f"size_{self.index}", self.card_size())
+
+    def _resize(self) -> None:
+        """Aplica o tamanho da aba e mantém a janela dentro da tela."""
+        self.resize(self._saved_size().grownBy(self._margins()))
+        screen = QApplication.screenAt(self.geometry().center()) or self.screen()
+        area = screen.availableGeometry().marginsAdded(self._margins())
+        x = max(area.left(), min(self.x(), area.right() + 1 - self.width()))
+        y = max(area.top(), min(self.y(), area.bottom() + 1 - self.height()))
+        self.move(x, y)
+
+    def save_geometry(self) -> None:
+        super().save_geometry()
+        self._save_size()

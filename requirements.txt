@@ -3,6 +3,7 @@ faster-whisper>=1.2,<2
 pysilero-vad>=3.4,<4
 sounddevice>=0.5,<1
 numpy>=2,<3
+pypdfium2>=5.16,<6
 pydantic>=2.9,<3
 python-dotenv>=1.0,<2
 anthropic>=2.25,<3

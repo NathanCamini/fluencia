@@ -24,6 +24,52 @@ class AIError(Exception):
     """Erro com mensagem pronta para o usuário."""
 
 
+class AIUnavailable(AIError):
+    """A IA não está acessível agora: repetir o mesmo pedido em seguida não adianta."""
+
+
+def _shape(schema: type[BaseModel]) -> dict:
+    """Esquema JSON sem referências nem títulos, aceito por todos os provedores."""
+    full = schema.model_json_schema()
+    definitions = full.pop("$defs", {})
+
+    def clean(node):
+        if isinstance(node, list):
+            return [clean(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            return clean(definitions[node["$ref"].rsplit("/", 1)[-1]])
+        result = {k: clean(v) for k, v in node.items() if k != "title" or not isinstance(v, str)}
+        if result.get("type") == "object":
+            result["additionalProperties"] = False
+        return result
+
+    return clean(full)
+
+
+def _timeout(max_tokens: int) -> int:
+    return REALTIME_TIMEOUT if max_tokens <= 400 else 90
+
+
+def _post(url: str, headers: dict, body: dict, timeout: float, name: str, key: str) -> dict:
+    """POST em JSON para um serviço externo, com erros já explicados."""
+    request = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise AIUnavailable(f"Limite de uso do {name} atingido por enquanto.") from exc
+        if exc.code in (400, 401, 403, 404):
+            raise AIUnavailable(f"O {name} recusou o pedido. Verifique {key} e o modelo.") from exc
+        raise AIUnavailable(f"O {name} respondeu com erro {exc.code}.") from exc
+    except OSError as exc:
+        raise AIUnavailable(f"Sem conexão com o {name}.") from exc
+
+
 def _parse(text: str, schema: type[BaseModel]) -> BaseModel:
     start, end = text.find("{"), text.rfind("}")
     try:
@@ -48,13 +94,13 @@ class Ollama:
             return self._http.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise AIError(f"Modelo não baixado. Execute: ollama pull {self.model}") from exc
+                raise AIUnavailable(f"Modelo não baixado. Execute: ollama pull {self.model}") from exc
             detail = exc.read().decode(errors="replace")[:200]
             raise AIError(f"O Ollama respondeu com erro {exc.code}: {detail}") from exc
         except TimeoutError as exc:
-            raise AIError("O Ollama demorou demais para responder.") from exc
+            raise AIUnavailable("O Ollama demorou demais para responder.") from exc
         except OSError as exc:
-            raise AIError("O Ollama não está aberto. Abra o Ollama e tente de novo.") from exc
+            raise AIUnavailable("O Ollama não está aberto. Abra o Ollama e tente de novo.") from exc
 
     def _events(self, path: str, body: dict, timeout: float) -> Iterator[dict]:
         with self._open(path, body, timeout) as response:
@@ -65,7 +111,7 @@ class Ollama:
                         raise AIError(f"Erro do Ollama: {event['error']}")
                     yield event
             except TimeoutError as exc:
-                raise AIError("O Ollama demorou demais para responder.") from exc
+                raise AIUnavailable("O Ollama demorou demais para responder.") from exc
 
     def _body(self, messages: list[dict], **options) -> dict:
         return {
@@ -81,11 +127,13 @@ class Ollama:
         for _ in self._events("/api/chat", self._body([], num_ctx=8192), LOCAL_TIMEOUT):
             pass
 
-    def json(self, system: str, user: str, schema: type[BaseModel], temperature: float) -> BaseModel:
-        shape = schema.model_json_schema()
-        system += f"\n\nResponda somente com JSON neste esquema: {json.dumps(shape)}"
+    def json(
+        self, system: str, user: str, schema: type[BaseModel], temperature: float, max_tokens: int = 300
+    ) -> BaseModel:
+        shape = _shape(schema)
+        system += f"\n\nResponda somente com JSON neste esquema: {json.dumps(shape, ensure_ascii=False)}"
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        body = self._body(messages, num_ctx=8192, num_predict=300, temperature=temperature)
+        body = self._body(messages, num_ctx=8192, num_predict=max_tokens, temperature=temperature)
         parts = self._events("/api/chat", {**body, "format": shape}, LOCAL_TIMEOUT)
         return _parse("".join(p["message"]["content"] for p in parts if "message" in p), schema)
 
@@ -127,7 +175,7 @@ class Ollama:
                 creationflags=flags,
             )
         else:
-            raise AIError("Falta instalar o Ollama. Baixe em ollama.com/download e tente de novo.")
+            raise AIUnavailable("Falta instalar o Ollama. Baixe em ollama.com/download e tente de novo.")
 
     def prepare(self, on_status: Callable[[str], None]) -> None:
         """Abre o Ollama se preciso e baixa o modelo na primeira vez."""
@@ -174,28 +222,18 @@ class Gemini:
         self.model = model
 
     def _generate(self, system: str, user: str, config: dict, timeout: float) -> str:
-        request = urllib.request.Request(
+        data = _post(
             f"{self.URL}/{self.model}:generateContent",
-            data=json.dumps(
-                {
-                    "systemInstruction": {"parts": [{"text": system}]},
-                    "contents": [{"role": "user", "parts": [{"text": user}]}],
-                    "generationConfig": config,
-                }
-            ).encode(),
-            headers={"Content-Type": "application/json", "x-goog-api-key": self._key},
+            {"x-goog-api-key": self._key},
+            {
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                "generationConfig": config,
+            },
+            timeout,
+            "Gemini",
+            "GEMINI_API_KEY",
         )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = json.load(response)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429:
-                raise AIError("Cota gratuita do Gemini esgotada por enquanto.") from exc
-            if exc.code in (400, 401, 403):
-                raise AIError("O Gemini recusou o pedido. Verifique GEMINI_API_KEY e o modelo.") from exc
-            raise AIError(f"O Gemini respondeu com erro {exc.code}.") from exc
-        except OSError as exc:
-            raise AIError("Sem conexão com o Gemini.") from exc
         candidate = (data.get("candidates") or [{}])[0]
         parts = candidate.get("content", {}).get("parts", [])
         text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
@@ -206,10 +244,12 @@ class Gemini:
     def warm_up(self) -> None:
         pass
 
-    def json(self, system: str, user: str, schema: type[BaseModel], temperature: float) -> BaseModel:
-        shape = {"text": {"mimeType": "application/json", "schema": schema.model_json_schema()}}
+    def json(
+        self, system: str, user: str, schema: type[BaseModel], temperature: float, max_tokens: int = 300
+    ) -> BaseModel:
+        shape = {"text": {"mimeType": "application/json", "schema": _shape(schema)}}
         config = {"responseFormat": shape, "temperature": temperature}
-        return _parse(self._generate(system, user, config, REALTIME_TIMEOUT), schema)
+        return _parse(self._generate(system, user, config, _timeout(max_tokens)), schema)
 
     def text(self, system: str, user: str, on_delta: Callable[[str], None]) -> str:
         text = self._generate(system, user, {}, REVIEW_TIMEOUT)
@@ -228,22 +268,24 @@ class Anthropic:
     def _error(self, exc: Exception) -> AIError:
         sdk = self._sdk
         if isinstance(exc, (sdk.AuthenticationError, sdk.PermissionDeniedError)):
-            return AIError("Chave recusada. Verifique ANTHROPIC_API_KEY no arquivo .env.")
+            return AIUnavailable("Chave recusada. Verifique ANTHROPIC_API_KEY em Configurações.")
         if isinstance(exc, sdk.RateLimitError):
-            return AIError("Limite de uso da API atingido. Aguarde um pouco.")
+            return AIUnavailable("Limite de uso da API atingido. Aguarde um pouco.")
         if isinstance(exc, sdk.APIConnectionError):
-            return AIError("Sem conexão com a Anthropic.")
+            return AIUnavailable("Sem conexão com a Anthropic.")
         return AIError(f"Falha na API da Anthropic ({type(exc).__name__}).")
 
     def warm_up(self) -> None:
         pass
 
-    def json(self, system: str, user: str, schema: type[BaseModel], temperature: float) -> BaseModel:
-        client = self._client.with_options(timeout=REALTIME_TIMEOUT, max_retries=1)
+    def json(
+        self, system: str, user: str, schema: type[BaseModel], temperature: float, max_tokens: int = 300
+    ) -> BaseModel:
+        client = self._client.with_options(timeout=_timeout(max_tokens), max_retries=1)
         try:
             response = client.messages.parse(
                 model=self.model,
-                max_tokens=400,
+                max_tokens=max_tokens + 100,
                 thinking={"type": "disabled"},  # menor latência
                 system=system,
                 messages=[{"role": "user", "content": user}],
@@ -271,6 +313,48 @@ class Anthropic:
         text = "".join(b.text for b in message.content if b.type == "text").strip()
         if message.stop_reason != "end_turn" or not text:
             raise AIError(INCOMPLETE)
+        return text
+
+
+class OpenAI:
+    URL = "https://api.openai.com/v1/responses"
+
+    def __init__(self, api_key: str, model: str):
+        self._key = api_key
+        self.model = model
+
+    def _generate(self, system: str, user: str, options: dict, timeout: float) -> str:
+        data = _post(
+            self.URL,
+            {"Authorization": f"Bearer {self._key}"},
+            {"model": self.model, "instructions": system, "input": user, "store": False, **options},
+            timeout,
+            "ChatGPT",
+            "OPENAI_API_KEY",
+        )
+        parts = [p for item in data.get("output", []) for p in item.get("content") or []]
+        text = "".join(p.get("text", "") for p in parts if p.get("type") == "output_text").strip()
+        if data.get("status") != "completed" or not text:
+            raise AIError("O ChatGPT não concluiu a resposta. Tente novamente.")
+        return text
+
+    def warm_up(self) -> None:
+        pass
+
+    def json(
+        self, system: str, user: str, schema: type[BaseModel], temperature: float, max_tokens: int = 300
+    ) -> BaseModel:
+        shape = {"type": "json_schema", "name": "resposta", "schema": _shape(schema), "strict": True}
+        options = {
+            "text": {"format": shape},
+            "reasoning": {"effort": "none"},  # menor latência
+            "max_output_tokens": max_tokens + 100,
+        }
+        return _parse(self._generate(system, user, options, _timeout(max_tokens)), schema)
+
+    def text(self, system: str, user: str, on_delta: Callable[[str], None]) -> str:
+        text = self._generate(system, user, {}, REVIEW_TIMEOUT)
+        on_delta(text)
         return text
 
 
@@ -385,6 +469,8 @@ def create(provider: str, model: str, cfg: Config):
             return Gemini(cfg.api_keys["gemini"], model)
         case "anthropic":
             return Anthropic(cfg.api_keys["anthropic"], model)
+        case "openai":
+            return OpenAI(cfg.api_keys["openai"], model)
         case "claude_code":
             return ClaudeCode(model)
     raise ValueError(provider)

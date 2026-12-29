@@ -17,14 +17,20 @@ REALTIME_MODELS = {
     "ollama": "gemma4:e2b-it-qat",
     "gemini": "gemini-3.5-flash-lite",
     "anthropic": "claude-haiku-5-5",
+    "openai": "gpt-5.6-luna",
 }
 REVIEW_MODELS = {
     "claude_code": "haiku",
     "ollama": "gemma4:e2b-it-qat",
     "gemini": "gemini-3.8-flash",
     "anthropic": "claude-opus-5-6",
+    "openai": "gpt-5.6-terra",
 }
-KEY_NAMES = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+KEY_NAMES = {
+    "gemini": "GEMINI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
 
 
 def _device(value: str) -> int | str | None:
@@ -39,6 +45,8 @@ class Config:
     realtime_model: str
     review_provider: str
     review_model: str
+    book_provider: str
+    book_model: str
     api_keys: dict[str, str]
     ollama_url: str
     native_code: str
@@ -55,6 +63,7 @@ class Config:
         for name, value, valid in (
             ("REALTIME_PROVIDER", self.realtime_provider, REALTIME_MODELS),
             ("REVIEW_PROVIDER", self.review_provider, REVIEW_MODELS),
+            ("BOOK_PROVIDER", self.book_provider, REALTIME_MODELS),
         ):
             if value not in valid:
                 return f"{name}={value} é inválido no arquivo .env. Use: {', '.join(valid)}."
@@ -92,12 +101,18 @@ def load_config() -> Config:
         return (os.environ.get(name) or default).strip()
 
     realtime = env("REALTIME_PROVIDER", "ollama").lower()
+    realtime_model = env("REALTIME_MODEL", REALTIME_MODELS.get(realtime, ""))
     review = env("REVIEW_PROVIDER", "ollama").lower()
+    # Vazio: o livro usa a mesma IA das sugestões.
+    book = env("BOOK_PROVIDER", realtime).lower()
+    book_default = realtime_model if book == realtime else REALTIME_MODELS.get(book, "")
     return Config(
         realtime_provider=realtime,
-        realtime_model=env("REALTIME_MODEL", REALTIME_MODELS.get(realtime, "")),
+        realtime_model=realtime_model,
         review_provider=review,
         review_model=env("REVIEW_MODEL", REVIEW_MODELS.get(review, "")),
+        book_provider=book,
+        book_model=env("BOOK_MODEL", book_default),
         api_keys={provider: env(name) for provider, name in KEY_NAMES.items()},
         # 127.0.0.1 evita a tentativa em IPv6, que atrasa cada chamada no Windows
         ollama_url=env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"),

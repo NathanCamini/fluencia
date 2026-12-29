@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,6 +17,36 @@ class Suggestions(BaseModel):
     suggestions: Annotated[list[str], Field(description="3 continuações")]
 
 
+class Translation(BaseModel):
+    translation: str
+
+
+class Expression(BaseModel):
+    words: list[str]
+    kind: Literal[
+        "phrasal_verb", "idiom", "separable_verb", "collocation", "fixed_expression", "grammar"
+    ]
+    meaning: str
+
+
+class Example(BaseModel):
+    text: str
+    translation: str
+
+
+class Word(BaseModel):
+    word: str
+    lemma: str
+    meaning: str
+
+
+class Analysis(BaseModel):
+    expressions: list[Expression]
+    tips: list[str]
+    examples: list[Example]
+    vocabulary: list[Word]
+
+
 def describe_error(exc: Exception) -> str:
     if isinstance(exc, providers.AIError):
         return str(exc)
@@ -30,15 +60,22 @@ def recent(transcript: str, limit: int = 12_000, step: int = 3_000) -> str:
 
 
 class LLM:
+    """Ponto único de acesso à IA para a conversa e para a leitura."""
+
     def __init__(self, cfg: Config):
         self._native = cfg.native_name
         self.realtime = providers.create(cfg.realtime_provider, cfg.realtime_model, cfg)
         self.reviewer = providers.create(cfg.review_provider, cfg.review_model, cfg)
+        self.translator = providers.create(cfg.book_provider, cfg.book_model, cfg)
 
     def prepare(self, on_status: Callable[[str], None]) -> None:
-        for provider in (self.realtime, self.reviewer):
-            if isinstance(provider, providers.Ollama):
-                provider.prepare(on_status)
+        for provider in self.local_models():
+            provider.prepare(on_status)
+
+    def local_models(self) -> list[providers.Ollama]:
+        """Modelos do Ollama em uso, sem repetição."""
+        used = (self.realtime, self.reviewer, self.translator)
+        return list({p.model: p for p in used if isinstance(p, providers.Ollama)}.values())
 
     def warm_up(self) -> None:
         self.realtime.warm_up()
@@ -69,3 +106,18 @@ class LLM:
         self, topic: str, language: str, transcript: str, on_delta: Callable[[str], None]
     ) -> str:
         return self.reviewer.text(*self.review_prompt(topic, language, transcript), on_delta)
+
+    def translate(self, text: str, language: str, before: str, after: str) -> str:
+        system = prompts.TRANSLATE_SYSTEM.format(language=language, native=self._native)
+        user = prompts.TRANSLATE_USER.format(text=text, before=before[-600:], after=after[:300])
+        limit = 200 + len(text)  # folga para idiomas que gastam mais tokens por letra
+        result = self.translator.json(system, user, Translation, temperature=0.2, max_tokens=limit)
+        translation = " ".join(result.translation.split())
+        if not translation:
+            raise providers.AIError("A IA devolveu uma tradução vazia.")
+        return translation
+
+    def analyze(self, text: str, language: str, translation: str) -> Analysis:
+        system = prompts.ANALYSIS_SYSTEM.format(language=language, native=self._native)
+        user = prompts.ANALYSIS_USER.format(text=text[:4000], translation=translation[:4000])
+        return self.realtime.json(system, user, Analysis, temperature=0.2, max_tokens=1500)

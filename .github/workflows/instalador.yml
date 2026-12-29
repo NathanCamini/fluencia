@@ -21,7 +21,7 @@ jobs:
 
       - name: Definir a versão
         run: |
-          $version = "1.0.${{ github.run_number }}"
+          $version = "1.1.${{ github.run_number }}"
           "VERSION=$version" >> $env:GITHUB_ENV
           "VERSION = `"$version`"" | Set-Content app/version.py -Encoding utf8
 
@@ -49,13 +49,30 @@ jobs:
           $voice.Speak("Last summer I went to the beach with my family.")
           $voice.Dispose()
 
-          Start-Process dist/Fluencia-Instalador.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          python -m pip install -q reportlab
+          python packaging/test/sample_book.py "$test\book.pdf"
+          Start-Process python "packaging/test/fake_ollama.py 11500" -WindowStyle Hidden
+          "OLLAMA_URL=http://127.0.0.1:11500" >> $env:GITHUB_ENV
+          $env:OLLAMA_URL = "http://127.0.0.1:11500"
+
+          # Instala por cima da última versão com o nome antigo, como em um PC já em uso.
+          Invoke-WebRequest "https://github.com/NathanCamini/fluencia/releases/download/v1.0.7/Fluencia-Instalador.exe" -OutFile old.exe
+          foreach ($setup in "old.exe", "dist/Fluencia-Instalador.exe") {
+            Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+            $links = [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs") |
+              ForEach-Object { Get-ChildItem $_ -Filter "Flu*.lnk" }
+            "atalhos após $setup`: $($links.Name -join ', ')"
+          }
+          if (($links.Name -join ",") -ne "Fluencia.lnk,Fluencia.lnk") { "Atalhos inesperados"; exit 1 }
+          (Get-Item "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe").VersionInfo | Format-List ProductName, FileDescription, ProductVersion
           $exe = "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe"
           foreach ($round in "primeira abertura", "segunda abertura") {
             $app = Start-Process $exe "--self-test `"$test`"" -PassThru
             "$round`: iniciada às $($app.StartTime.ToString('HH:mm:ss.ff'))"
-            if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; exit 1 }
-            Get-Content test/report.txt -Encoding utf8
+            if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; $stuck = $true }
+            Get-Content test/stuck.txt -ErrorAction SilentlyContinue | Select-Object -First 40
+            if ($stuck) { break }
+            Get-Content test/report.txt -Encoding utf8 -ErrorAction SilentlyContinue
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
           $report = @(Get-Content test/report.txt -Encoding utf8)
@@ -109,4 +126,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "v$env:VERSION" dist/Fluencia-Instalador.exe
-          --target ${{ github.sha }} --title "Fluência $env:VERSION" --notes-file NOVIDADES.md
+          --target ${{ github.sha }} --title "Fluencia $env:VERSION" --notes-file NOVIDADES.md

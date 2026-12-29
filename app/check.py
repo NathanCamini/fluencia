@@ -28,14 +28,14 @@ def main() -> int:
     llm = LLM(cfg)
 
     try:
-        print(f"Sugestões: {cfg.realtime_provider} / {cfg.realtime_model}")
-        if isinstance(llm.realtime, Ollama):
-            pull(llm.realtime)
+        for model in llm.local_models():
+            pull(model)
+        print(f"Sugestões e dicas: {cfg.realtime_provider} / {cfg.realtime_model}")
         llm.warm_up()
         ctx = llm.extract_context("Vou falar sobre minhas férias na praia em inglês")
         print(f"  Tema: {ctx.topic} | Idioma: {ctx.language_name} ({ctx.language_code})")
         speech = "Last summer I traveled to the beach with my family."
-        for turn in range(2):
+        for _ in range(2):
             started = time.perf_counter()
             items = llm.suggest(ctx.topic, "inglês", speech)
             seconds = time.perf_counter() - started
@@ -45,21 +45,26 @@ def main() -> int:
         print(f"  Tempo por sugestão: {seconds:.1f} s")
         if isinstance(llm.realtime, Ollama) and (share := llm.realtime.gpu_share()) is not None:
             print(f"  Modelo na placa de vídeo: {share:.0%}")
-        print("[OK] Sugestões")
+
+        print(f"Tradução do livro: {cfg.book_provider} / {cfg.book_model}")
+        sentence = "He had given up hope of ever finding his way back home."
+        for before in ("It was dark.", "The road was empty."):
+            started = time.perf_counter()
+            translation = llm.translate(sentence, "inglês", before, "")
+            seconds = time.perf_counter() - started
+        print(f"  {translation}\n  Tempo por frase: {seconds:.1f} s")
+        started = time.perf_counter()
+        analysis = llm.analyze(sentence, "inglês", translation)
+        print(f"  Expressões: {', '.join(' '.join(e.words) for e in analysis.expressions) or 'nenhuma'}")
+        print(f"  Tempo das dicas: {time.perf_counter() - started:.1f} s")
+
+        print(f"Avaliação da conversa: {cfg.review_provider} / {cfg.review_model}")
+        if isinstance(llm.reviewer, ClaudeCode):
+            llm.reviewer.check_login()
+        print("[OK]")
     except Exception as exc:
         print(f"\n[ERRO] {describe_error(exc)}")
         return 1
-
-    try:
-        print(f"Avaliação: {cfg.review_provider} / {cfg.review_model}")
-        if isinstance(llm.reviewer, Ollama):
-            pull(llm.reviewer)
-        elif isinstance(llm.reviewer, ClaudeCode):
-            llm.reviewer.check_login()
-        print("[OK] Avaliação")
-    except Exception as exc:
-        # As sessões funcionam sem isto; o app mostra o mesmo aviso ao avaliar.
-        print(f"[AVISO] {describe_error(exc)}")
     return 0
 
 

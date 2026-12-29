@@ -12,12 +12,17 @@ if sys.stdout is None or sys.stderr is None:
 from PySide6.QtCore import QLockFile, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
+from app.ai import AI  # noqa: E402
 from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
+from app.reading.controller import ReadingController  # noqa: E402
+from app.ui.shell import Shell  # noqa: E402
+from app.ui.theme import STYLE  # noqa: E402
+from app.ui.tray import Tray  # noqa: E402
+from app.ui.window import WindowMover  # noqa: E402
 from app.updater import RELEASE_API, Updater  # noqa: E402
 from app.version import VERSION  # noqa: E402
-from app.ui import STYLE, HistoryWindow, Shell, Tray, WindowMover  # noqa: E402
 
 
 def main() -> int:
@@ -31,7 +36,7 @@ def main() -> int:
     )
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Fluência")
+    app.setApplicationName("Fluencia")
     app.setQuitOnLastWindowClosed(False)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
@@ -39,21 +44,23 @@ def main() -> int:
     lock = QLockFile(str(DATA_DIR / "app.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(100):
-        QMessageBox.information(None, "Fluência", "O Fluência já está aberto na bandeja do sistema.")
+        QMessageBox.information(None, "Fluencia", "O Fluencia já está aberto na bandeja do sistema.")
         return 0
 
     cfg = load_config()
     if problem := cfg.problem():
-        QMessageBox.warning(None, "Fluência", f"{problem}\n\nDepois, abra o Fluência novamente.")
+        QMessageBox.warning(None, "Fluencia", f"{problem}\n\nDepois, abra o Fluencia novamente.")
         return 1
 
     settings = QSettings(str(DATA_DIR / "settings.ini"), QSettings.Format.IniFormat)
-    controller = Controller(cfg, Database(DATA_DIR / "history.db"))
-    history = HistoryWindow(controller, settings)
+    db = Database(DATA_DIR / "history.db")
+    ai = AI(cfg)
+    controller = Controller(ai, db)
+    reading = ReadingController(ai, db)
     testing = "--self-test" in sys.argv
     updater = Updater(os.environ.get("FLUENCIA_TEST_UPDATE_API", RELEASE_API) if testing else RELEASE_API)
-    shell = Shell(controller, settings, history, updater)
-    tray = Tray(controller, shell, history, cfg.hotkey, updater)
+    shell = Shell(controller, reading, settings, updater, lambda message: tray.warn(message))
+    tray = Tray(controller, shell, cfg.hotkey, updater)
     WindowMover(app)  # pertence ao app, que o mantém ativo
     hotkey = GlobalHotkey()
     hotkey.pressed.connect(shell.toggle_visible)
@@ -61,17 +68,18 @@ def main() -> int:
     if testing:
         from app.selftest import schedule
 
-        schedule(controller, shell, history, tray, updater, sys.argv[sys.argv.index("--self-test") + 1])
+        schedule(controller, reading, shell, tray, updater, sys.argv[sys.argv.index("--self-test") + 1])
     app.aboutToQuit.connect(shell.save_geometry)
-    app.aboutToQuit.connect(history.save_geometry)
     app.aboutToQuit.connect(controller.shutdown)
+    app.aboutToQuit.connect(db.close)
     tray.show()
+    ai.prepare()
     if updater.supported() and not testing:
         updater.start()
         previous = settings.value("version", "", str)
         settings.setValue("version", VERSION)
         if previous and previous != VERSION:
-            tray.warn(f"Fluência atualizado para a versão {VERSION}.")
+            tray.warn(f"Fluencia atualizado para a versão {VERSION}.")
     hotkey.start(cfg.hotkey)
     shell.window.show()
     return app.exec()
