@@ -2,16 +2,19 @@ name: Instalador
 
 on:
   push:
-    branches: [main, "build/**"]
+    branches: [main, "build/**", "claude/**"]
     paths-ignore: ["**.md", "docs/**"]
 
+# Só a publicação, que roda apenas na main, pode escrever no repositório.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,9 +23,11 @@ jobs:
           cache: pip
 
       - name: Definir a versão
+        id: version
         run: |
           $version = "1.3.${{ github.run_number }}"
           "VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
           "VERSION = `"$version`"" | Set-Content app/version.py -Encoding utf8
 
       - name: Gerar o programa
@@ -127,10 +132,30 @@ jobs:
           path: test/
           retention-days: 7
 
+      # Também nos outros ramos, para experimentar a mudança antes de aprovar.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fluencia-Instalador
+          path: dist/Fluencia-Instalador.exe
+          compression-level: 0
+          retention-days: 7
+
+  publicar:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fluencia-Instalador
+          path: dist
       - name: Publicar a versão
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.windows.outputs.version }}
         run: >
-          gh release create "v$env:VERSION" dist/Fluencia-Instalador.exe
-          --target ${{ github.sha }} --title "Fluencia $env:VERSION" --notes-file NOVIDADES.md
+          gh release create "v$VERSION" dist/Fluencia-Instalador.exe
+          --target ${{ github.sha }} --title "Fluencia $VERSION" --notes-file NOVIDADES.md
