@@ -1,5 +1,32 @@
 # Novidades
 
+## 29 de dezembro de 2026: aba Cartões e tradutor melhor
+
+### Cartões (`Ctrl 4`)
+
+- Baralhos com repetição espaçada nas mesmas regras do Anki (SM-2). A lista mostra os cartões do dia: novos, a aprender e a revisar. `::` no nome cria um baralho dentro de outro.
+- **Estudar** (`Enter`): `Espaço` mostra a resposta, e `1` a `4` respondem Errei, Difícil, Bom e Fácil, cada um com o próximo intervalo. `Ctrl Z` desfaz, `E` edita, `-` deixa para amanhã e `@` suspende.
+- **Ver cartões** (`B`): busca com a sintaxe do Anki (`tag:leitura is:due`), edição, etiquetas, troca de baralho, suspensão e exclusão, também em grupo.
+- **Adicionar** (`A`): escreva a frente e peça o verso à IA com `Ctrl G`.
+- **Baralho ▾**, **Opções**: limites por dia, etapas e intervalos.
+
+### Criar cartões do que você lê e fala
+
+- Na Leitura, **Adicionar ao baralho** (`A`) já traz a frase, a tradução, as notas e as expressões marcadas. No modo parágrafo, clique antes na frase.
+- No Histórico, **Criar cartões** aceita um trecho, a sessão inteira (um cartão só ou um por frase) ou as correções da avaliação. Você escolhe entre **Como falei**, **Versão corrigida** e **Comparar as duas**.
+
+### Levar para o Anki
+
+- Um clique, para um baralho ou todos: `.apkg` com o progresso, `.csv` ou envio direto ao Anki aberto, que exige o complemento AnkiConnect (código 2055492159). Os arquivos vão para Downloads.
+- Reimportar o `.apkg` ou reenviar ao Anki não repete cartões.
+
+### Tradução de livros
+
+- Um modelo maior e mais natural, só para os livros, escolhido pela memória do computador: Gemma 4 26B com 24 GB ou mais. O download, de 15 GB, começa quando houver um livro para traduzir.
+- Ele é mais lento: a biblioteca mostra o tempo restante. Deixe o app aberto, mesmo escondido; o computador não suspende enquanto traduz.
+- Com o leitor em uso, a tradução do livro espera 3 minutos sem atividade, e as frases abertas recebem uma versão rápida, refeita depois.
+- **Traduzir de novo** refaz os livros que já estavam prontos.
+
 ## 29 de dezembro de 2026: aba Leitura
 
 O projeto lendo_idiomas agora faz parte do Fluencia, que passa a ter uma janela única com três abas: **Conversa**, **Leitura** e **Histórico** (`Ctrl 1`, `Ctrl 2` e `Ctrl 3`). Cada aba guarda o próprio tamanho.
