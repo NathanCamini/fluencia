@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="96" alt="">
+
 # Fluencia
 
 Treino de idiomas para Windows 10 e 11, em uma janela discreta com quatro abas:
