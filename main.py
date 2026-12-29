@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
+from app.updater import RELEASE_API, Updater  # noqa: E402
+from app.version import VERSION  # noqa: E402
 from app.ui import STYLE, HistoryWindow, Shell, Tray, WindowMover  # noqa: E402
 
 
@@ -48,20 +50,28 @@ def main() -> int:
     settings = QSettings(str(DATA_DIR / "settings.ini"), QSettings.Format.IniFormat)
     controller = Controller(cfg, Database(DATA_DIR / "history.db"))
     history = HistoryWindow(controller, settings)
-    shell = Shell(controller, settings, history)
-    tray = Tray(controller, shell, history, cfg.hotkey)
+    testing = "--self-test" in sys.argv
+    updater = Updater(os.environ.get("FLUENCIA_TEST_UPDATE_API", RELEASE_API) if testing else RELEASE_API)
+    shell = Shell(controller, settings, history, updater)
+    tray = Tray(controller, shell, history, cfg.hotkey, updater)
     WindowMover(app)  # pertence ao app, que o mantém ativo
     hotkey = GlobalHotkey()
     hotkey.pressed.connect(shell.toggle_visible)
     hotkey.failed.connect(tray.warn)
-    if "--self-test" in sys.argv:
+    if testing:
         from app.selftest import schedule
 
-        schedule(controller, shell, history, tray, sys.argv[sys.argv.index("--self-test") + 1])
+        schedule(controller, shell, history, tray, updater, sys.argv[sys.argv.index("--self-test") + 1])
     app.aboutToQuit.connect(shell.save_geometry)
     app.aboutToQuit.connect(history.save_geometry)
     app.aboutToQuit.connect(controller.shutdown)
     tray.show()
+    if updater.supported() and not testing:
+        updater.start()
+        previous = settings.value("version", "", str)
+        settings.setValue("version", VERSION)
+        if previous and previous != VERSION:
+            tray.warn(f"Fluência atualizado para a versão {VERSION}.")
     hotkey.start(cfg.hotkey)
     shell.window.show()
     return app.exec()

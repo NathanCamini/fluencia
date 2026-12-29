@@ -4,6 +4,7 @@ Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 
 """
 
 import ctypes
+import os
 import threading
 import time
 import traceback
@@ -19,7 +20,7 @@ from .audio import FRAME, Segmenter
 from .controller import State
 
 
-def schedule(controller, shell, history, tray, folder: str) -> None:
+def schedule(controller, shell, history, tray, updater, folder: str) -> None:
     target = Path(folder)
     started = time.monotonic()
     opened = datetime.now()
@@ -41,6 +42,12 @@ def schedule(controller, shell, history, tray, folder: str) -> None:
         except Exception:
             lines.append(traceback.format_exc())
         (target / "report.txt").write_text("\n".join(lines), encoding="utf-8")
+        if "FLUENCIA_TEST_UPDATE_API" in os.environ:
+            history.hide()
+            updater.found.connect(lambda _: shell.palette.update_button.click())
+            updater.failed.connect(lambda message: (target / "update-error.txt").write_text(message, "utf-8"))
+            updater.check(asked=True)
+            return
         tray.quit_action.trigger()  # confere também se "Sair" encerra o programa
 
     timer.timeout.connect(step)
