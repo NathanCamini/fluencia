@@ -75,6 +75,7 @@ jobs:
             if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; $stuck = $true }
             Get-Content test/stuck.txt -ErrorAction SilentlyContinue | Select-Object -First 40
             if ($stuck) { break }
+            "encerrou $([math]::Round(($app.ExitTime - (Get-Item test/report.txt).LastWriteTime).TotalSeconds, 1)) s depois de pedir para sair"
             Get-Content test/report.txt -Encoding utf8 -ErrorAction SilentlyContinue
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
@@ -105,20 +106,18 @@ jobs:
           $old = Start-Process $exe "--self-test `"$PWD\test`"" -PassThru
           Remove-Item env:FLUENCIA_TEST_UPDATE_API
           if (-not $old.WaitForExit(300000)) { "O app não encerrou para atualizar"; $failed = $true }
-          $written = $null
-          foreach ($i in 1..60) {
+          # O app reaberto grava sua versão nas configurações.
+          $settings = "$env:LOCALAPPDATA\Fluencia\settings.ini"
+          foreach ($i in 1..90) {
             Start-Sleep 2
-            $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
-            if ($new) { break }
+            $opened = Get-Content $settings -ErrorAction SilentlyContinue | Select-String "^version=$env:VERSION"
+            if ($opened) { break }
           }
           Get-Content test/update-error.txt -ErrorAction SilentlyContinue
-          Start-Sleep 15
-          $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
-          "app antigo encerrou às $($old.ExitTime.ToString('HH:mm:ss')); novo aberto às $(@($new)[0].StartTime.ToString('HH:mm:ss')); processos: $(@($new).Count)"
-          "arquivos trocados às $((Get-Item $exe).LastWriteTime.ToString('HH:mm:ss')), versão $(Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String '^version')"
-          Get-Process Fluencia-Instalador* -ErrorAction SilentlyContinue | Select-Object Name, Id
+          $new = @(Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id)
+          "app antigo encerrou às $($old.ExitTime.ToString('HH:mm:ss')), código $($old.ExitCode); novo aberto às $($new[0].StartTime.ToString('HH:mm:ss')), $opened; processos: $($new.Count)"
           Stop-Process $server
-          if ($failed -or @($new).Count -ne 1) { exit 1 }
+          if ($failed -or $old.ExitCode -ne 0 -or $new.Count -ne 1 -or -not $opened) { exit 1 }
           Stop-Process $new
 
       - uses: actions/upload-artifact@v4

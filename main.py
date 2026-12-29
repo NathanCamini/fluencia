@@ -18,6 +18,7 @@ from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
 from app.reading.controller import ReadingController  # noqa: E402
+from app.system import leave  # noqa: E402
 from app.ui.cards.view import register_scheme  # noqa: E402
 from app.ui.shell import Shell  # noqa: E402
 from app.ui.theme import STYLE  # noqa: E402
@@ -47,7 +48,7 @@ def main() -> int:
 
     lock = QLockFile(str(DATA_DIR / "app.lock"))
     lock.setStaleLockTime(0)
-    if not lock.tryLock(100):
+    if not lock.tryLock(2000):  # depois de uma atualização, o anterior pode estar terminando de fechar
         QMessageBox.information(None, "Fluencia", "O Fluencia já está aberto na bandeja do sistema.")
         return 0
 
@@ -86,10 +87,12 @@ def main() -> int:
             tray.warn(f"Fluencia atualizado para a versão {VERSION}.")
     hotkey.start(cfg.hotkey)
     shell.window.show()
-    return app.exec()
+    code = app.exec()
+    settings.sync()
+    lock.unlock()
+    logging.shutdown()
+    leave(code)
 
 
 if __name__ == "__main__":
-    code = main()
-    logging.shutdown()
-    os._exit(code)  # não espera chamadas de rede ou de transcrição em andamento
+    sys.exit(main())

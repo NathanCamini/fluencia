@@ -152,7 +152,7 @@ class Updater(QObject):
         # Sem esta variável, o programa reaberto herdaria o ambiente interno do atual.
         environment = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         subprocess.Popen(
-            [str(self._installer), "/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1"],
+            [str(self._installer), "/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1", f"/LOG={FOLDER / 'instalacao.log'}"],
             cwd=FOLDER,
             env=environment,
         )
