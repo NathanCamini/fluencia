@@ -1,0 +1,8 @@
+PySide6-Essentials>=6.8,<7
+faster-whisper>=1.2,<2
+pysilero-vad>=3.4,<4
+sounddevice>=0.5,<1
+numpy>=2,<3
+pydantic>=2.9,<3
+python-dotenv>=1.0,<2
+anthropic>=2.25,<3

@@ -1,0 +1,83 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share") / "Fluencia"
+SAMPLE_RATE = 16_000
+
+REALTIME_MODELS = {
+    "ollama": "gemma4:e2b-it-qat",
+    "gemini": "gemini-3.5-flash-lite",
+    "anthropic": "claude-haiku-5-5",
+}
+REVIEW_MODELS = {
+    "claude_code": "haiku",
+    "ollama": "gemma4:e2b-it-qat",
+    "gemini": "gemini-3.8-flash",
+    "anthropic": "claude-opus-5-6",
+}
+KEY_NAMES = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def _device(value: str) -> int | str | None:
+    if not value:
+        return None
+    return int(value) if value.isdigit() else value
+
+
+@dataclass(frozen=True)
+class Config:
+    realtime_provider: str
+    realtime_model: str
+    review_provider: str
+    review_model: str
+    api_keys: dict[str, str]
+    ollama_url: str
+    native_code: str
+    native_name: str
+    whisper_model: str
+    live_model: str  # vazio desliga a prévia
+    whisper_device: str
+    pause_ms: int
+    input_device: int | str | None
+
+    def problem(self) -> str:
+        """Descreve o primeiro erro de configuração, ou retorna vazio."""
+        for name, value, valid in (
+            ("REALTIME_PROVIDER", self.realtime_provider, REALTIME_MODELS),
+            ("REVIEW_PROVIDER", self.review_provider, REVIEW_MODELS),
+        ):
+            if value not in valid:
+                return f"{name}={value} é inválido no arquivo .env. Use: {', '.join(valid)}."
+            if value in KEY_NAMES and not self.api_keys[value]:
+                return f"Preencha {KEY_NAMES[value]} no arquivo .env ou escolha outro {name}."
+        return ""
+
+
+def load_config() -> Config:
+    load_dotenv(ROOT / ".env", encoding="utf-8-sig")
+
+    def env(name: str, default: str = "") -> str:
+        return (os.environ.get(name) or default).strip()
+
+    realtime = env("REALTIME_PROVIDER", "ollama").lower()
+    review = env("REVIEW_PROVIDER", "ollama").lower()
+    return Config(
+        realtime_provider=realtime,
+        realtime_model=env("REALTIME_MODEL", REALTIME_MODELS.get(realtime, "")),
+        review_provider=review,
+        review_model=env("REVIEW_MODEL", REVIEW_MODELS.get(review, "")),
+        api_keys={provider: env(name) for provider, name in KEY_NAMES.items()},
+        # 127.0.0.1 evita a tentativa em IPv6, que atrasa cada chamada no Windows
+        ollama_url=env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"),
+        native_code=env("NATIVE_LANGUAGE_CODE", "pt"),
+        native_name=env("NATIVE_LANGUAGE_NAME", "português brasileiro"),
+        whisper_model=env("WHISPER_MODEL", "small"),
+        live_model=os.environ.get("LIVE_MODEL", "base").strip(),
+        whisper_device=env("WHISPER_DEVICE", "cpu").lower(),
+        pause_ms=int(env("PAUSE_MS", "600")),
+        input_device=_device(env("INPUT_DEVICE")),
+    )
