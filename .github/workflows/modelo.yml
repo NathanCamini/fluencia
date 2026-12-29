@@ -6,7 +6,7 @@ jobs:
   eval:
     strategy:
       fail-fast: false
-      matrix: {model: ["gemma4:e2b-it-qat"]}
+      matrix: {model: ["gemma4:e2b-it-qat","gemma4:e4b-it-qat"]}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
