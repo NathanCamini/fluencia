@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .system import memory_gb
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share") / "Fluencia"
 SAMPLE_RATE = 16_000
@@ -26,11 +28,20 @@ REVIEW_MODELS = {
     "anthropic": "claude-opus-5-6",
     "openai": "gpt-5.6-terra",
 }
+# Tradução do livro no próprio computador: o melhor modelo que cabe na memória RAM, em GB
+BOOK_MODELS = ((22, "gemma4:26b-a4b-it-qat"), (14, "gemma4:e4b-it-qat"), (0, "gemma4:e2b-it-qat"))
 KEY_NAMES = {
     "gemini": "GEMINI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
 }
+
+
+# Comentário das versões até a 1.1, que descrevia outro padrão
+OLD_BOOK_COMMENT = (
+    "# Vazio = a mesma IA das sugestoes. Com dois modelos locais, o Ollama precisa troca-los na memoria"
+)
+NEW_BOOK_COMMENT = "# Modelo vazio = o melhor que cabe na memoria deste computador"
 
 
 def _device(value: str) -> int | str | None:
@@ -88,6 +99,9 @@ def _update_env_file() -> None:
 
     current = ENV_FILE.read_text(encoding="utf-8-sig")
     blocks = example.read_text(encoding="utf-8").strip().split("\n\n")
+    if OLD_BOOK_COMMENT in current:
+        current = current.replace(OLD_BOOK_COMMENT, NEW_BOOK_COMMENT)
+        ENV_FILE.write_text(current, encoding="utf-8")
     missing = [block for block in blocks if keys(block) and not keys(block) & keys(current)]
     if missing:
         ENV_FILE.write_text("\n\n".join([current.rstrip(), *missing]) + "\n", encoding="utf-8")
@@ -103,9 +117,12 @@ def load_config() -> Config:
     realtime = env("REALTIME_PROVIDER", "ollama").lower()
     realtime_model = env("REALTIME_MODEL", REALTIME_MODELS.get(realtime, ""))
     review = env("REVIEW_PROVIDER", "ollama").lower()
-    # Vazio: o livro usa a mesma IA das sugestões.
     book = env("BOOK_PROVIDER", realtime).lower()
-    book_default = realtime_model if book == realtime else REALTIME_MODELS.get(book, "")
+    if book == "ollama":
+        memory = memory_gb()
+        book_default = next(model for minimum, model in BOOK_MODELS if memory >= minimum)
+    else:
+        book_default = realtime_model if book == realtime else REALTIME_MODELS.get(book, "")
     return Config(
         realtime_provider=realtime,
         realtime_model=realtime_model,

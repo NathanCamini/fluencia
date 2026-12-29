@@ -7,6 +7,7 @@ book.pdf, e OLLAMA_URL deve apontar para um Ollama simulado.
 import ctypes
 import faulthandler
 import os
+import shutil
 import threading
 import time
 import traceback
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QApplication
 
 from .audio import FRAME, Segmenter
 from .controller import State
-from .ui.shell import HISTORY, READING, TALK
+from .ui.shell import CARDS, HISTORY, READING, TALK
 
 
 def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
@@ -43,6 +44,7 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
             assert not failed, "tempo esgotado"
             lines += _speech(controller, target / "speech.wav")
             lines += _reading(reading, shell, target)
+            lines += _cards(reading, shell, target)
             lines += _screens(controller, shell, target)
             lines += _interaction(controller, shell)
             lines.append("OK")
@@ -85,12 +87,92 @@ def _reading(reading, shell, target: Path) -> list[str]:
     shell.reading.reader.toggle_tips()
     QApplication.processEvents()
     assert shell.main.grab().save(str(target / "leitura.png"))
-    _wait(lambda: all(book["translated"] == book["total"] for book in reading.books()))
     marks = [mark.text for mark in reading.marks()]
     assert marks, "nenhuma expressão marcada"
     text = reading.text
-    shell.reading.show_library()
+    shell.reading.show_library()  # com o leitor aberto, a tradução do livro espera
+    _wait(lambda: all(book["translated"] == book["total"] for book in reading.books()))
     return [f"leitura: {text!r}, {reading.books()[0]['total']} frases traduzidas, expressões {marks}"]
+
+
+def _perform(action) -> None:
+    """Roda a ação em outra thread, com a interface respondendo."""
+    loop = QEventLoop()
+    thread = threading.Thread(target=action, daemon=True)
+    thread.start()
+    poll = QTimer(interval=50)
+    poll.timeout.connect(lambda: thread.is_alive() or QTimer.singleShot(400, loop.quit))
+    poll.start()
+    loop.exec()
+    poll.stop()
+
+
+def _press(*keys: int) -> None:
+    user32 = ctypes.windll.user32
+    for key in keys:
+        user32.keybd_event(key, 0, 0, 0)
+    time.sleep(0.1)
+    for key in reversed(keys):
+        user32.keybd_event(key, 0, 2, 0)
+    time.sleep(0.4)
+
+
+def _cards(reading, shell, target: Path) -> list[str]:
+    """Pelo teclado: cria um cartão a partir da leitura, estuda e exporta para o Anki."""
+    control, enter, space = 0x11, 0x0D, 0x20
+    cards = shell.cards._cards
+    shell.open_tab(READING)
+    shell.reading.open_book(reading.books()[0]["id"])
+    reading.go(1)
+    _wait(lambda: reading.translation and reading.analysis)
+    pictures = []
+
+    def confirm() -> None:
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None:
+            watch.stop()
+            pictures.append(dialog.grab())
+            threading.Thread(target=_press, args=(control, enter), daemon=True).start()
+
+    watch = QTimer(interval=600)
+    watch.timeout.connect(confirm)
+    watch.start()
+    _perform(lambda: _press(ord("A")))
+    assert pictures, "a janela do cartão não abriu"
+    pictures[0].save(str(target / "cartao.png"))
+    found = cards.store.search("")
+    assert len(found) == 1 and found[0]["front"] == reading.text, "o cartão não foi criado"
+    shell.reading.show_library()
+
+    _perform(lambda: _press(control, ord("4")))
+    assert shell.main.index == CARDS
+    cards.store.add_note(found[0]["deck_id"], "crème & \"brûlée\"", "**doce**\nfrancês", ["série"], "reversed")
+    shell.cards.decks.reload()
+    assert shell.main.grab().save(str(target / "baralhos.png"))
+    _perform(lambda: _press(enter))
+    study = shell.cards.study
+    assert study.isVisible() and study.card is not None, "o estudo não abriu"
+    _perform(lambda: _press(space))
+    assert study.revealed
+    assert shell.main.grab().save(str(target / "estudo.png"))
+    delays = [button.delay for button in study.buttons.values()]
+    first = study.card["id"]
+    _perform(lambda: _press(ord("4")))
+    assert cards.store.card(first)["kind"] == 2, "a resposta não foi registrada"
+    _perform(lambda: _press(0x1B))
+
+    exported: list[tuple[str, Path | None]] = []
+    cards.exported.connect(lambda message, path: exported.append((message, path)))
+    for number, kind in enumerate(("apkg", "csv", "anki"), 1):
+        shell.cards.decks.export(kind)
+        _wait(lambda number=number: len(exported) == number)
+        path = exported[-1][1]
+        assert (path is not None) == (kind != "anki"), exported[-1][0]
+        if path is not None:
+            shutil.move(path, target / f"cartoes.{kind}")
+    cards.store.delete_deck(found[0]["deck_id"])
+    cards.changed.emit()
+    return [f"cartões: intervalos {delays}, {', '.join(message for message, _ in exported)}"]
 
 
 def _speech(controller, path: Path) -> list[str]:
@@ -142,17 +224,6 @@ def _interaction(controller, shell) -> list[str]:
     window = shell.main
     results = []
 
-    def perform(action) -> None:
-        """Roda a ação em outra thread, com a interface respondendo."""
-        loop = QEventLoop()
-        thread = threading.Thread(target=action, daemon=True)
-        thread.start()
-        poll = QTimer(interval=50)
-        poll.timeout.connect(lambda: thread.is_alive() or QTimer.singleShot(400, loop.quit))
-        poll.start()
-        loop.exec()
-        poll.stop()
-
     def mouse(start: QPoint, end: QPoint) -> None:
         user32.SetCursorPos(start.x(), start.y())
         time.sleep(0.2)
@@ -166,24 +237,16 @@ def _interaction(controller, shell) -> list[str]:
         user32.mouse_event(0x0004, 0, 0, 0, 0)
         time.sleep(0.3)
 
-    def press(*keys: int) -> None:
-        for key in keys:
-            user32.keybd_event(key, 0, 0, 0)
-        time.sleep(0.1)
-        for key in reversed(keys):
-            user32.keybd_event(key, 0, 2, 0)
-        time.sleep(0.4)
-
     def center(widget) -> QPoint:
         return widget.mapToGlobal(widget.rect().center())
 
     def click(widget) -> None:
         point = center(widget)
-        perform(lambda: mouse(point, point))
+        _perform(lambda: mouse(point, point))
 
     def dragged(widget, name: str) -> None:
         before, start, tab = window.pos(), center(widget), window.index
-        perform(lambda: mouse(start, start + QPoint(-40, 30)))
+        _perform(lambda: mouse(start, start + QPoint(-40, 30)))
         moved = window.pos() - before
         assert abs(moved.x() + 40) < 15 and abs(moved.y() - 30) < 15, f"{name}: moveu {moved.toTuple()}"
         assert window.index == tab, f"{name}: arrastar contou como clique"
@@ -234,20 +297,20 @@ def _interaction(controller, shell) -> list[str]:
     own, seen = int(window.winId()), []
 
     def choose_and_cancel() -> None:
-        press(0x11, 0x4F)  # Ctrl O
+        _press(0x11, 0x4F)  # Ctrl O
         time.sleep(3)
         chooser = user32.GetForegroundWindow()
         seen.append(chooser != own and above(chooser, own))
-        press(0x1B)
+        _press(0x1B)
 
-    perform(choose_and_cancel)
+    _perform(choose_and_cancel)
     assert seen == [True], "a janela de escolher PDF não abriu na frente"
     results.append("escolher PDF na frente: ok")
 
     hotkey = (0x11, 0x12, 0x20)
-    perform(lambda: press(*hotkey))
+    _perform(lambda: _press(*hotkey))
     assert not window.isVisible(), "o atalho não escondeu"
-    perform(lambda: press(*hotkey))
+    _perform(lambda: _press(*hotkey))
     assert window.isVisible() and window.isActiveWindow(), "o atalho não trouxe a janela de volta"
     results.append("atalho global: ok")
     return results
