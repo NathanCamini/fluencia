@@ -4,10 +4,10 @@ from enum import Enum, auto
 
 from PySide6.QtCore import QObject, Qt, Signal
 
+from .ai import AI
 from .audio import AudioCapture
-from .config import Config
 from .db import Database
-from .llm import LLM, SessionContext, describe_error
+from .llm import SessionContext, describe_error
 from .stt import SttWorker
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ HINT = "Ouvindo. Diga o tema e o idioma."
 
 
 class Controller(QObject):
+    """Sessão de conversa: microfone, transcrição, sugestões e avaliação."""
+
     # Para a interface
     state_changed = Signal(object, str)
     speaking_changed = Signal(bool)
@@ -42,7 +44,6 @@ class Controller(QObject):
     # Das threads de trabalho para a thread principal
     _ready = Signal(str)
     _progress = Signal(str)
-    _prepared = Signal(str)
     _audio = Signal(int, object)
     _preview_audio = Signal(int, object)
     _preview_text = Signal(int, str)
@@ -55,8 +56,9 @@ class Controller(QObject):
     _suggested = Signal(int, list, str)
     _reviewed = Signal(int, str, str)
 
-    def __init__(self, cfg: Config, db: Database):
+    def __init__(self, ai: AI, db: Database):
         super().__init__()
+        cfg = ai.cfg
         self.db = db
         self.state = State.LOADING
         self.last_message = ""
@@ -64,13 +66,12 @@ class Controller(QObject):
         self._cfg = cfg
         self._token = 0  # identifica a sessão; resultados de sessões antigas são ignorados
         self._suggesting = False
-        self._ai_ready = False
+        self._stt_ready = False
         self._reset()
 
         queued = Qt.ConnectionType.QueuedConnection
         self._ready.connect(self._on_ready, queued)
         self._progress.connect(self._on_progress, queued)
-        self._prepared.connect(self._on_prepared, queued)
         self._audio.connect(self._on_audio, queued)
         self._preview_audio.connect(self._on_preview_audio, queued)
         self._preview_text.connect(self._on_preview_text, queued)
@@ -83,7 +84,9 @@ class Controller(QObject):
         self._suggested.connect(self._on_suggested, queued)
         self._reviewed.connect(self._on_reviewed, queued)
 
-        self._llm = LLM(cfg)
+        self._ai, self._llm = ai, ai.llm
+        ai.status.connect(self._on_progress, queued)
+        ai.prepared.connect(self._settle)
         self._mic = AudioCapture(cfg.pause_ms, cfg.input_device)
         self._stt = SttWorker(
             cfg,
@@ -106,8 +109,9 @@ class Controller(QObject):
     def start(self) -> None:
         if self.state is not State.IDLE:
             return
-        if not self._ai_ready:
-            self._prepare()
+        if not self._ai.ready:
+            self._set(State.LOADING, "Preparando a IA…")
+            self._ai.prepare()
             return
         self._token += 1
         self._reset()
@@ -156,6 +160,7 @@ class Controller(QObject):
         if row is None or session_id in self.reviewing:
             return
         self.reviewing.add(session_id)
+        self._ai.reserve("avaliação", True)
         topic, language = row["topic"], row["language_name"]
         transcript = self.db.transcript(session_id)
 
@@ -183,7 +188,6 @@ class Controller(QObject):
         if self._session_id is not None:
             self.db.end_session(self._session_id)
             self._session_id = None
-        self.db.close()
 
     # ---------- fluxo da sessão ----------
 
@@ -204,34 +208,28 @@ class Controller(QObject):
     def _set(self, state: State, message: str) -> None:
         self.state = state
         self.last_message = message
+        self._ai.reserve("conversa", state not in (State.LOADING, State.IDLE))
         self.state_changed.emit(state, message)
 
     def _on_ready(self, error: str) -> None:
         if error:
             self._set(State.LOADING, f"Não foi possível carregar o modelo de voz: {error}")
         else:
-            self._prepare()
+            self._stt_ready = True
+            self._settle()
 
-    def _prepare(self) -> None:
-        self._set(State.LOADING, "Preparando a IA…")
-
-        def work():
-            try:
-                self._llm.prepare(self._progress.emit)
-                self._prepared.emit("")
-            except Exception as exc:
-                log.exception("Falha ao preparar a IA")
-                self._prepared.emit(describe_error(exc))
-
-        threading.Thread(target=work, daemon=True).start()
+    def _settle(self, *_args) -> None:
+        """Libera o início quando a voz e a IA terminam de carregar."""
+        if not self._stt_ready or self.state not in (State.LOADING, State.IDLE):
+            return
+        if self._ai.preparing:
+            self._set(State.LOADING, "Preparando a IA…")
+        else:
+            self._set(State.IDLE, self._ai.error or "Pronto")
 
     def _on_progress(self, message: str) -> None:
         if self.state is State.LOADING:
             self._set(State.LOADING, message)
-
-    def _on_prepared(self, error: str) -> None:
-        self._ai_ready = not error
-        self._set(State.IDLE, error or "Pronto")
 
     def _on_audio_error(self, token: int, message: str) -> None:
         if token == self._token and self.state is not State.IDLE:
@@ -387,6 +385,7 @@ class Controller(QObject):
 
     def _on_reviewed(self, session_id: int, text: str, error: str) -> None:
         self.reviewing.discard(session_id)
+        self._ai.reserve("avaliação", bool(self.reviewing))
         if text:
             self.db.save_feedback(session_id, text)
         self.review_done.emit(session_id, error)

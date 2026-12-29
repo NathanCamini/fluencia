@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,31 @@ CREATE TABLE IF NOT EXISTS utterances (
     text       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_utterances_session ON utterances(session_id);
+
+CREATE TABLE IF NOT EXISTS books (
+    id            INTEGER PRIMARY KEY,
+    title         TEXT NOT NULL,
+    language_code TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    by_paragraph  INTEGER NOT NULL DEFAULT 0,
+    paragraph     INTEGER NOT NULL DEFAULT 0,
+    position      INTEGER NOT NULL DEFAULT 0,
+    translating   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sentences (
+    book_id     INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    paragraph   INTEGER NOT NULL,
+    position    INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    translation TEXT,
+    PRIMARY KEY (book_id, paragraph, position)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS analyses (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    text    TEXT NOT NULL,
+    result  TEXT NOT NULL,
+    PRIMARY KEY (book_id, text)
+) WITHOUT ROWID;
 """
 
 
@@ -95,6 +121,77 @@ class Database:
             "SELECT text FROM utterances WHERE session_id=? ORDER BY id", (session_id,)
         )
         return "\n".join(row["text"] for row in rows)
+
+    # ---------- leitura ----------
+
+    def add_book(self, title: str, code: str, paragraphs: list[list[str]], translating: bool) -> int:
+        with self._db:
+            self._db.execute("BEGIN")
+            book_id = self._db.execute(
+                "INSERT INTO books (title, language_code, created_at, translating) VALUES (?,?,?,?)",
+                (title, code, _now(), translating),
+            ).lastrowid
+            self._db.executemany(
+                "INSERT INTO sentences (book_id, paragraph, position, text) VALUES (?,?,?,?)",
+                [
+                    (book_id, p, s, text)
+                    for p, sentences in enumerate(paragraphs)
+                    for s, text in enumerate(sentences)
+                ],
+            )
+        return book_id
+
+    def books(self) -> list[sqlite3.Row]:
+        """Livros com o total de frases, as já lidas e as já traduzidas."""
+        return self._db.execute(
+            """
+            SELECT b.*, COUNT(*) AS total, COUNT(s.translation) AS translated,
+                   SUM((s.paragraph, s.position) < (b.paragraph, b.position)) AS read
+            FROM books b JOIN sentences s ON s.book_id = b.id
+            GROUP BY b.id ORDER BY b.id DESC
+            """
+        ).fetchall()
+
+    def book(self, book_id: int) -> sqlite3.Row | None:
+        return self._db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+
+    def sentences(self, book_id: int) -> list[sqlite3.Row]:
+        return self._db.execute(
+            "SELECT paragraph, position, text, translation FROM sentences WHERE book_id=?"
+            " ORDER BY paragraph, position",
+            (book_id,),
+        ).fetchall()
+
+    def save_reading(self, book_id: int, by_paragraph: bool, paragraph: int, position: int) -> None:
+        self._db.execute(
+            "UPDATE books SET by_paragraph=?, paragraph=?, position=? WHERE id=?",
+            (by_paragraph, paragraph, position, book_id),
+        )
+
+    def set_translating(self, book_id: int, translating: bool) -> None:
+        self._db.execute("UPDATE books SET translating=? WHERE id=?", (translating, book_id))
+
+    def save_translation(self, book_id: int, paragraph: int, position: int, text: str) -> None:
+        self._db.execute(
+            "UPDATE sentences SET translation=? WHERE book_id=? AND paragraph=? AND position=?",
+            (text, book_id, paragraph, position),
+        )
+
+    def analysis(self, book_id: int, text: str) -> dict | None:
+        row = self._db.execute(
+            "SELECT result FROM analyses WHERE book_id=? AND text=?", (book_id, text)
+        ).fetchone()
+        return json.loads(row["result"]) if row else None
+
+    def save_analysis(self, book_id: int, text: str, result: dict) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO analyses (book_id, text, result)"
+            " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM books WHERE id=?)",
+            (book_id, text, json.dumps(result, ensure_ascii=False), book_id),
+        )
+
+    def delete_book(self, book_id: int) -> None:
+        self._db.execute("DELETE FROM books WHERE id=?", (book_id,))
 
     def close(self) -> None:
         self._db.close()
