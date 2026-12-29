@@ -54,16 +54,6 @@ jobs:
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
           $report = @(Get-Content test/report.txt -Encoding utf8)
-          Add-Type -AssemblyName System.Drawing
-          foreach ($name in "janela", "historico", "tela") {
-            $image = [System.Drawing.Image]::FromFile("$test\$name.png")
-            $flat = New-Object System.Drawing.Bitmap $image.Width, $image.Height
-            $canvas = [System.Drawing.Graphics]::FromImage($flat)
-            $canvas.Clear([System.Drawing.Color]::SlateGray)
-            $canvas.DrawImage($image, 0, 0, $image.Width, $image.Height)
-            $flat.Save("$test\$name.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-            "IMG $name " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$test\$name.jpg"))
-          }
           if ($report[-1] -ne "OK") { exit 1 }
 
       - uses: actions/upload-artifact@v4

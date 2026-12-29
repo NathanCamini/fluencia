@@ -4,23 +4,11 @@ Treino de conversação em idiomas para Windows 10 e 11. O app transcreve sua fa
 
 ## Instalar
 
-No PowerShell:
+1. Instale o [Ollama](https://ollama.com/download), que roda a IA no seu computador.
+2. Em [Releases](https://github.com/NathanCamini/fluencia/releases/latest), baixe e execute `Fluencia-Instalador.exe`.
+3. Abra o **Fluência** pelo ícone. Na primeira vez, ele baixa os modelos de voz e de IA, cerca de 5 GB.
 
-```powershell
-winget install -e --id Git.Git
-winget install -e --id Python.Python.3.12
-winget install -e --id Microsoft.VCRedist.2015+.x64
-winget install -e --id Ollama.Ollama
-```
-
-Feche e reabra o PowerShell:
-
-```powershell
-git clone https://github.com/NathanCamini/fluencia.git "$HOME\fluencia"
-cd "$HOME\fluencia"
-.\setup.bat
-.\run.bat
-```
+O instalador não tem assinatura digital, então o Windows pode exibir um aviso. Escolha **Mais informações** e **Executar assim mesmo**.
 
 ## Usar
 
@@ -39,12 +27,25 @@ Os atalhos funcionam com a janela do app em foco. **Sempre visível** e **Sair**
 
 ## Atualizar
 
-Feche o app e execute `update.bat`.
+Baixe o instalador novo em Releases e execute por cima. O histórico e as configurações são mantidos.
 
 ## Configurar
 
-As opções ficam no arquivo `.env`, criado pelo `setup.bat`: provedor de IA, modelos de voz, microfone e duração da pausa. Depois de trocar um modelo, execute `setup.bat` de novo para baixá-lo.
+Clique com o botão direito no ícone perto do relógio e escolha **Configurações**: provedor de IA, modelos de voz, microfone e duração da pausa. Salve, feche o app em **Sair** e abra de novo.
 
-Para testar só a IA: `.venv\Scripts\python -m app.check`
+O histórico, as configurações e o log ficam em `%LOCALAPPDATA%\Fluencia`.
 
-O histórico e o log ficam em `%LOCALAPPDATA%\Fluencia`, fora desta pasta.
+## Executar pelo código
+
+Exige Git e Python 3.12.
+
+```powershell
+git clone https://github.com/NathanCamini/fluencia.git
+cd fluencia
+.\setup.bat
+.\run.bat
+```
+
+Nesse caso, a configuração é o arquivo `.env` da própria pasta, e `update.bat` baixa a versão nova. Para testar só a IA: `.venv\Scripts\python -m app.check`
+
+Uma tag `v*` gera o instalador no GitHub Actions e o publica em Releases.

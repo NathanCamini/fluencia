@@ -561,8 +561,8 @@ class Shell:
         live = state in (State.LIVE, State.STOPPING)
         listening = state in (State.SETUP, State.LIVE)
         empty = {
-            State.LOADING: "Só um instante…",
-            State.IDLE: "Sobre o que você quer falar?",
+            State.LOADING: self._message,
+            State.IDLE: "Sobre o que você quer falar?" if self._message == "Pronto" else self._message,
             State.LIVE: "Pode começar a falar.",
         }.get(state, "Diga o tema e o idioma.")
         self.palette.show_speech(self._lines, self._preview, empty, listening)
