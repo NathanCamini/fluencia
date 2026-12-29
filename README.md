@@ -19,12 +19,19 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 
 | Atalho | Ação |
 | --- | --- |
+| Ctrl Alt Space | Mostrar ou esconder o Fluência, de qualquer programa |
 | Enter | Iniciar |
-| Esc | Encerrar a sessão, ou ocultar a janela |
+| Espaço | Pausar ou continuar |
+| Esc | Encerrar a sessão; sem sessão, esconder a janela |
 | Ctrl H | Histórico |
 | Ctrl M | Alternar entre a janela e a barra compacta |
+| Ctrl S | Salvar a edição da transcrição |
 
-Os atalhos funcionam com a janela do app em foco. **Sempre visível** e **Sair** ficam no ícone perto do relógio.
+Só o `Ctrl Alt Space` funciona com outro programa em foco. **Sempre visível**, **Configurações** e **Sair** ficam no ícone perto do relógio.
+
+Para mover uma janela, arraste de qualquer ponto. Para redimensionar, arraste pela borda.
+
+O que mudou em cada versão está em [NOVIDADES.md](NOVIDADES.md).
 
 ## Atualizar
 
@@ -32,7 +39,7 @@ Baixe o instalador novo do mesmo jeito e execute por cima. O histórico e as con
 
 ## Configurar
 
-Clique com o botão direito no ícone perto do relógio e escolha **Configurações**: provedor de IA, modelos de voz, microfone e duração da pausa. Salve, feche o app em **Sair** e abra de novo.
+Clique com o botão direito no ícone perto do relógio e escolha **Configurações**: provedor de IA, modelos de voz, microfone, atalho global e duração da pausa. Salve, feche o app em **Sair** e abra de novo.
 
 O histórico, as configurações e o log ficam em `%LOCALAPPDATA%\Fluencia`.
 

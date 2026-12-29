@@ -2,13 +2,14 @@ import html
 import subprocess
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
     QIcon,
     QKeySequence,
+    QMouseEvent,
     QPainter,
     QPixmap,
     QShortcut,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPushButton,
+    QScrollBar,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
@@ -39,7 +41,8 @@ from PySide6.QtWidgets import (
 )
 
 from .config import ENV_FILE
-from .controller import Controller, State
+from .controller import RUNNING, Controller, State
+from .hotkey import display
 
 ACCENT, TEXT, SOFT, MUTED = "#4cc2ff", "#f3f3f3", "#b8b8b8", "#a8a8a8"
 WAITING, IDLE, LISTENING = "#e0a84a", "#7a7a7a", "#2f7da6"
@@ -49,6 +52,7 @@ DOT_COLOR = {
     State.SETUP: LISTENING,
     State.EXTRACTING: WAITING,
     State.LIVE: LISTENING,
+    State.PAUSED: WAITING,
     State.STOPPING: WAITING,
 }
 EXAMPLES = [
@@ -230,7 +234,7 @@ class Dot(QWidget):
 
 
 class Panel(QWidget):
-    """Janela sem moldura, com cantos arredondados e sombra; arrasta pelo fundo, redimensiona pela borda."""
+    """Janela sem moldura, com cantos arredondados e sombra. O WindowMover a arrasta e redimensiona."""
 
     MARGIN = 22  # espaço transparente ocupado pela sombra
     EDGE = 7
@@ -284,17 +288,7 @@ class Panel(QWidget):
     def save_geometry(self) -> None:
         self._settings.setValue(f"{self._key}_geometry", self.saveGeometry())
 
-    def drag_from(self, view: QTextBrowser) -> None:
-        """Faz uma área de texto somente leitura também servir para arrastar a janela."""
-        view.viewport().installEventFilter(self)
-
-    def eventFilter(self, _watched, event) -> bool:
-        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            self.windowHandle().startSystemMove()
-            return True
-        return False
-
-    def _edges(self, pos: QPoint) -> Qt.Edge:
+    def edges_at(self, pos: QPoint) -> Qt.Edge:
         card = self.rect().adjusted(*[self.MARGIN] * 2, *[-self.MARGIN] * 2)
         edges = Qt.Edge(0)
         if abs(pos.x() - card.left()) <= self.EDGE:
@@ -308,7 +302,7 @@ class Panel(QWidget):
         return edges
 
     def mouseMoveEvent(self, event) -> None:
-        edges = self._edges(event.position().toPoint())
+        edges = self.edges_at(event.position().toPoint())
         horizontal = bool(edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge))
         vertical = bool(edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge))
         if horizontal and vertical:
@@ -325,15 +319,6 @@ class Panel(QWidget):
             shape = Qt.CursorShape.ArrowCursor
         self.setCursor(shape)
 
-    def mousePressEvent(self, event) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        edges = self._edges(event.position().toPoint())
-        if edges:
-            self.windowHandle().startSystemResize(edges)
-        else:
-            self.windowHandle().startSystemMove()
-
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.setFocus()  # nenhum botão começa selecionado
@@ -341,6 +326,61 @@ class Panel(QWidget):
     def closeEvent(self, event) -> None:
         event.ignore()
         self.hide()
+
+
+class WindowMover(QObject):
+    """Arrastar a partir de qualquer ponto move a janela; clicar sem arrastar segue normal."""
+
+    def __init__(self, app: QApplication):
+        super().__init__(app)
+        self._target: QWidget | None = None
+        self._origin = QPoint()
+        self._stamp = -1
+        app.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            return self._press(watched, event)
+        if kind == QEvent.Type.MouseButtonRelease:
+            self._target = None
+        elif kind == QEvent.Type.MouseMove and self._target is not None:
+            return self._move(event)
+        return False
+
+    def _press(self, watched, event) -> bool:
+        if not isinstance(watched, QWidget) or event.timestamp() == self._stamp:
+            return False  # o mesmo clique, repassado ao elemento de fora
+        self._stamp, self._target = event.timestamp(), None
+        window = watched.window()
+        if not isinstance(window, Panel):
+            return False
+        position = event.globalPosition().toPoint()
+        edges = window.edges_at(window.mapFromGlobal(position))
+        if edges:
+            window.windowHandle().startSystemResize(edges)
+            return True
+        editing = isinstance(watched.parent(), QTextBrowser) and not watched.parent().isReadOnly()
+        if not isinstance(watched, QScrollBar) and not editing:
+            self._target, self._origin = watched, position
+        return False
+
+    def _move(self, event) -> bool:
+        distance = (event.globalPosition().toPoint() - self._origin).manhattanLength()
+        if event.buttons() & Qt.MouseButton.LeftButton and distance >= QApplication.startDragDistance():
+            target, self._target = self._target, None
+            # Solta o elemento fora dele, para que um botão arrastado não conte como clicado.
+            release = QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(-1, -1),
+                event.globalPosition(),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(target, release)
+            target.window().windowHandle().startSystemMove()
+        return True  # sem isto, o arraste selecionaria texto ou itens
 
 
 # ---------- sessão ----------
@@ -357,7 +397,6 @@ class PaletteWindow(Panel):
         self.speech = QTextBrowser()
         self.speech.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.speech.document().setDocumentMargin(0)
-        self.drag_from(self.speech)
         top = QVBoxLayout()
         top.setContentsMargins(22, 18, 14, 14)
         top.addWidget(self.speech)
@@ -377,7 +416,10 @@ class PaletteWindow(Panel):
         self.dot = Dot()
         self.status = ElidedLabel(Qt.TextElideMode.ElideRight, 13)
         self.history = ActionButton("Histórico", "Ctrl H")
+        self.history.setToolTip("Ctrl H")
         self.compact = ActionButton("Compactar", "Ctrl M")
+        self.compact.setToolTip("Ctrl M")
+        self.pause = ActionButton("Pausar", "Espaço")
         self.toggle = ActionButton("Iniciar", "Enter", strong=True)
         footer = QHBoxLayout()
         footer.setContentsMargins(21, 8, 10, 8)
@@ -385,7 +427,7 @@ class PaletteWindow(Panel):
         footer.addWidget(self.dot)
         footer.addSpacing(4)
         footer.addWidget(self.status, 1)
-        for button in (self.history, self.compact, self.toggle):
+        for button in (self.history, self.compact, self.pause, self.toggle):
             footer.addWidget(button)
 
         self.body.addLayout(top, 1)
@@ -430,6 +472,7 @@ class CompactWindow(Panel):
         self.dot = Dot()
         self.speech = ElidedLabel(Qt.TextElideMode.ElideLeft, 18)
         self.expand = ActionButton("Expandir", "Ctrl M")
+        self.pause = ActionButton("Pausar", "Espaço")
         self.toggle = ActionButton("Iniciar", "Enter", strong=True)
         top = QHBoxLayout()
         top.setContentsMargins(19, 9, 10, 9)
@@ -438,6 +481,7 @@ class CompactWindow(Panel):
         top.addSpacing(6)
         top.addWidget(self.speech, 1)
         top.addWidget(self.expand)
+        top.addWidget(self.pause)
         top.addWidget(self.toggle)
         self.chips = [label(name="chip") for _ in range(3)]
         bottom = QHBoxLayout()
@@ -457,11 +501,13 @@ class CompactWindow(Panel):
             chip.setText(items[i] if i < len(items) else "")
 
 
-class Shell:
+class Shell(QObject):
     """Liga o controlador às duas formas da janela e decide qual está visível."""
 
-    def __init__(self, controller: Controller, settings: QSettings, open_history):
+    def __init__(self, controller: Controller, settings: QSettings, history: "HistoryWindow"):
+        super().__init__()
         self._controller = controller
+        self._history = history
         self._settings = settings
         self.on_top = settings.value("on_top", True, bool)
         self.palette = PaletteWindow(settings, self.on_top)
@@ -472,16 +518,19 @@ class Shell:
         self._items: list[str] = []
         self._message = "Preparando o modelo de voz…"
 
-        self.palette.history.clicked.connect(open_history)
+        self.palette.history.clicked.connect(history.open)
         self.palette.compact.clicked.connect(self.switch)
         self.bar.expand.clicked.connect(self.switch)
         for window in (self.palette, self.bar):
+            window.installEventFilter(self)
             window.toggle.clicked.connect(controller.toggle)
+            window.pause.clicked.connect(controller.toggle_pause)
             for keys, action in (
                 ("Return", self._start),
                 ("Enter", self._start),
                 ("Escape", self._escape),
-                ("Ctrl+H", open_history),
+                ("Ctrl+H", history.open),
+                ("Space", controller.toggle_pause),
                 ("Ctrl+M", self.switch),
             ):
                 QShortcut(QKeySequence(keys), window, activated=action)
@@ -505,9 +554,17 @@ class Shell:
             self.window.show()
             self.window.activateWindow()
 
+    def eventFilter(self, _watched, event) -> bool:
+        if event.type() == QEvent.Type.WindowActivate and self._history.isVisible():
+            self._history.raise_()  # o histórico continua na frente mesmo ao clicar nesta janela
+        return False
+
     def toggle_visible(self) -> None:
-        if self.window.isVisible():
+        # Sem "Sempre visível", a janela pode estar aberta atrás de outra: nesse caso, traz para a frente.
+        in_front = self.on_top or self.window.isActiveWindow() or self._history.isActiveWindow()
+        if self.window.isVisible() and in_front:
             self.window.hide()
+            self._history.hide()
         else:
             self.window.show()
             self.window.raise_()
@@ -528,7 +585,7 @@ class Shell:
             self._controller.start()
 
     def _escape(self) -> None:
-        if self._controller.state in (State.SETUP, State.EXTRACTING, State.LIVE):
+        if self._controller.state in RUNNING:
             self._controller.stop()
         else:
             self.window.hide()
@@ -540,6 +597,12 @@ class Shell:
             window.dot.set_color(DOT_COLOR[state])
             window.toggle.set_action("Encerrar" if running else "Iniciar", "Esc" if running else "Enter")
             window.toggle.setEnabled(state not in (State.LOADING, State.STOPPING))
+            window.pause.set_action("Continuar" if state is State.PAUSED else "Pausar", "Espaço")
+            window.pause.setVisible(state in (State.LIVE, State.PAUSED))
+        # Com o botão de pausa na tela, os atalhos secundários dão lugar ao texto do rodapé.
+        in_session = state in (State.LIVE, State.PAUSED)
+        self.palette.history.set_action("Histórico", "" if in_session else "Ctrl H")
+        self.palette.compact.set_action("Compactar", "" if in_session else "Ctrl M")
         self.palette.status.show_text(message, SOFT if state in (State.LIVE, State.IDLE) else TEXT)
         self._render()
 
@@ -558,12 +621,13 @@ class Shell:
 
     def _render(self) -> None:
         state = self._controller.state
-        live = state in (State.LIVE, State.STOPPING)
+        live = state in (State.LIVE, State.PAUSED, State.STOPPING)
         listening = state in (State.SETUP, State.LIVE)
         empty = {
             State.LOADING: self._message,
             State.IDLE: "Sobre o que você quer falar?" if self._message == "Pronto" else self._message,
             State.LIVE: "Pode começar a falar.",
+            State.PAUSED: "Em pausa.",
         }.get(state, "Diga o tema e o idioma.")
         self.palette.show_speech(self._lines, self._preview, empty, listening)
         if live or self._items:
@@ -573,7 +637,7 @@ class Shell:
 
         # Na barra não há rodapé: avisos de preparação ocupam o lugar da fala.
         spoken = self._preview or (self._lines[-1] if self._lines else "")
-        if live and spoken:
+        if live and spoken and state is not State.PAUSED:
             self.bar.speech.show_text(spoken)
         else:
             self.bar.speech.show_text(self._message, SOFT)
@@ -664,11 +728,12 @@ class SessionDelegate(QStyledItemDelegate):
 
 class HistoryWindow(Panel):
     def __init__(self, controller: Controller, settings: QSettings):
-        super().__init__("Fluência – Histórico", settings, "history", on_top=False)
+        super().__init__("Fluência – Histórico", settings, "history", on_top=True)
         self._controller = controller
         self._drafts: dict[int, str] = {}  # avaliações em andamento
         self._errors: dict[int, str] = {}
         self._showing_transcript = False
+        self._editing = False
         self.setMinimumSize(760 + 2 * self.MARGIN, 420 + 2 * self.MARGIN)
 
         self._search = QLineEdit()
@@ -702,23 +767,35 @@ class HistoryWindow(Panel):
         self._status = ElidedLabel(Qt.TextElideMode.ElideRight, 13)
         self._view = ActionButton("Ver transcrição")
         self._view.clicked.connect(self._switch_view)
-        self._copy = ActionButton("Copiar pedido")
-        self._copy.setToolTip("Copia o pedido de avaliação para colar em um chat de IA")
-        self._copy.clicked.connect(self._copy_request)
+        self._edit = ActionButton("Editar")
+        self._edit.setToolTip("Corrige o que o app entendeu errado antes de avaliar")
+        self._edit.clicked.connect(self._start_editing)
+        self._copy = ActionButton("Copiar")
+        self._copy.clicked.connect(self._copy_text)
+        self._request = ActionButton("Copiar pedido")
+        self._request.setToolTip("Copia o pedido de avaliação para colar em um chat de IA")
+        self._request.clicked.connect(self._copy_request)
+        self._cancel = ActionButton("Cancelar", "Esc")
+        self._cancel.clicked.connect(self._stop_editing)
+        self._save = ActionButton("Salvar", "Ctrl S", strong=True)
+        self._save.clicked.connect(self._save_edit)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self._save_edit)
         self._delete = ActionButton("Excluir")
         self._delete.clicked.connect(self._delete_current)
         self._confirm = QTimer(self, singleShot=True, interval=4000)
         self._confirm.timeout.connect(lambda: self._delete.set_action("Excluir"))
         self._review = ActionButton("Avaliar", strong=True)
         self._review.clicked.connect(self._start_review)
-        close = ActionButton("Fechar", "Esc")
-        close.clicked.connect(self.hide)
-        QShortcut(QKeySequence("Escape"), self, activated=self.hide)
+        self._close = ActionButton("Fechar", "Esc")
+        self._close.clicked.connect(self.hide)
+        QShortcut(QKeySequence("Escape"), self, activated=self._escape)
         footer = QHBoxLayout()
         footer.setContentsMargins(22, 8, 10, 8)
         footer.setSpacing(4)
         footer.addWidget(self._status, 1)
-        for button in (self._view, self._copy, self._delete, self._review, close):
+        self._reading = (self._view, self._edit, self._copy, self._request, self._delete, self._review, self._close)
+        self._writing = (self._cancel, self._save)
+        for button in (*self._reading, *self._writing):
             footer.addWidget(button)
 
         self.body.addWidget(self._search)
@@ -744,6 +821,8 @@ class HistoryWindow(Panel):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def reload(self) -> None:
+        if self._editing:
+            return  # a lista é atualizada ao terminar a edição
         selected = self._current_id()
         words = self._search.text().casefold().split()
         self._list.blockSignals(True)
@@ -778,14 +857,24 @@ class HistoryWindow(Panel):
         self._show_current()
 
     def _show_current(self) -> None:
+        if self._editing:
+            return
         session_id = self._current_id()
         row = self._controller.db.session(session_id) if session_id is not None else None
         busy = session_id in self._controller.reviewing
         for button in (self._review, self._delete):
             button.setEnabled(row is not None and not busy)
-        self._copy.setEnabled(row is not None)
-        self._view.setEnabled(row is not None)
-        self._copy.set_action("Copiar pedido")
+        for button in self._reading:
+            button.show()
+        for button in self._writing:
+            button.hide()
+        self._edit.setVisible(self._showing_transcript)
+        self._request.setVisible(not self._showing_transcript)
+        self._edit.setEnabled(row is not None and not busy)
+        for button in (self._view, self._copy, self._request):
+            button.setEnabled(row is not None)
+        self._copy.set_action("Copiar")
+        self._request.set_action("Copiar pedido")
         self._delete.set_action("Excluir")
         self._confirm.stop()
         if row is None:
@@ -826,11 +915,52 @@ class HistoryWindow(Panel):
         self._showing_transcript = False
         self._show_current()
 
+    def _copy_text(self) -> None:
+        QApplication.clipboard().setText(self._detail.toPlainText())
+        self._copy.set_action("Copiado")
+
     def _copy_request(self) -> None:
         session_id = self._current_id()
         if session_id is not None:
             QApplication.clipboard().setText(self._controller.review_request(session_id))
-            self._copy.set_action("Copiado")
+            self._request.set_action("Copiado")
+
+    def _escape(self) -> None:
+        self._stop_editing() if self._editing else self.hide()
+
+    def _set_editing(self, editing: bool) -> None:
+        self._editing = editing
+        self._detail.setReadOnly(not editing)
+        self._list.setEnabled(not editing)
+        self._search.setEnabled(not editing)
+        for button in self._reading:
+            button.setVisible(not editing)
+        for button in self._writing:
+            button.setVisible(editing)
+
+    def _start_editing(self) -> None:
+        self._set_editing(True)
+        self._status.show_text("Uma frase por linha. Corrija só o que o app entendeu errado.")
+        self._detail.setFocus()
+
+    def _stop_editing(self) -> None:
+        self._set_editing(False)
+        self.reload()
+
+    def _save_edit(self) -> None:
+        session_id = self._current_id()
+        if not self._editing or session_id is None:
+            return
+        lines = [line.strip() for line in self._detail.toPlainText().splitlines() if line.strip()]
+        if not lines:
+            self._status.show_text("A transcrição não pode ficar vazia.")
+            return
+        self._controller.db.replace_transcript(session_id, lines)
+        self._stop_editing()
+        reviewed = self._controller.db.session(session_id)["feedback"]
+        self._status.show_text(
+            "Transcrição salva. Avalie de novo para atualizar as correções." if reviewed else "Transcrição salva."
+        )
 
     def _on_delta(self, session_id: int, text: str) -> None:
         self._drafts[session_id] = self._drafts.get(session_id, "") + text
@@ -866,12 +996,14 @@ class HistoryWindow(Panel):
 
 
 class Tray(QSystemTrayIcon):
-    def __init__(self, controller: Controller, shell: Shell, history: HistoryWindow):
+    def __init__(self, controller: Controller, shell: Shell, history: HistoryWindow, hotkey: str):
         super().__init__(dot_icon(WAITING))
         self._shell = shell
         self._menu = QMenu()
         self._toggle = self._menu.addAction("Iniciar", controller.toggle)
-        self._menu.addAction("Mostrar ou ocultar", shell.toggle_visible)
+        self._pause = self._menu.addAction("Pausar", controller.toggle_pause)
+        shortcut = f"\t{display(hotkey)}" if hotkey else ""
+        self._menu.addAction(f"Mostrar ou ocultar{shortcut}", shell.toggle_visible)
         self._menu.addAction("Histórico", history.open)
         self._menu.addSeparator()
         on_top = self._menu.addAction("Sempre visível")
@@ -887,6 +1019,9 @@ class Tray(QSystemTrayIcon):
         controller.state_changed.connect(self._on_state)
         self._on_state(controller.state, "Preparando o modelo de voz…")
 
+    def warn(self, message: str) -> None:
+        self.showMessage("Fluência", message, self.icon(), 10_000)
+
     def _on_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self._shell.toggle_visible()
@@ -896,3 +1031,5 @@ class Tray(QSystemTrayIcon):
         self.setToolTip(f"Fluência – {message}"[:120])
         self._toggle.setText("Iniciar" if state in (State.IDLE, State.LOADING) else "Encerrar")
         self._toggle.setEnabled(state not in (State.LOADING, State.STOPPING))
+        self._pause.setText("Continuar" if state is State.PAUSED else "Pausar")
+        self._pause.setVisible(state in (State.LIVE, State.PAUSED))

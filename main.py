@@ -14,7 +14,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
-from app.ui import STYLE, HistoryWindow, Shell, Tray  # noqa: E402
+from app.hotkey import GlobalHotkey  # noqa: E402
+from app.ui import STYLE, HistoryWindow, Shell, Tray, WindowMover  # noqa: E402
 
 
 def main() -> int:
@@ -47,8 +48,12 @@ def main() -> int:
     settings = QSettings(str(DATA_DIR / "settings.ini"), QSettings.Format.IniFormat)
     controller = Controller(cfg, Database(DATA_DIR / "history.db"))
     history = HistoryWindow(controller, settings)
-    shell = Shell(controller, settings, history.open)
-    tray = Tray(controller, shell, history)
+    shell = Shell(controller, settings, history)
+    tray = Tray(controller, shell, history, cfg.hotkey)
+    WindowMover(app)  # pertence ao app, que o mantém ativo
+    hotkey = GlobalHotkey()
+    hotkey.pressed.connect(shell.toggle_visible)
+    hotkey.failed.connect(tray.warn)
     if "--self-test" in sys.argv:
         from app.selftest import schedule
 
@@ -57,6 +62,7 @@ def main() -> int:
     app.aboutToQuit.connect(history.save_geometry)
     app.aboutToQuit.connect(controller.shutdown)
     tray.show()
+    hotkey.start(cfg.hotkey)
     shell.window.show()
     return app.exec()
 
