@@ -3,7 +3,6 @@ name: Instalador
 on:
   push:
     branches: [main, "build/**"]
-    tags: ["v*"]
     paths-ignore: ["**.md"]
 
 permissions:
@@ -20,6 +19,12 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      - name: Definir a versão
+        run: |
+          $version = "1.0.${{ github.run_number }}"
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "VERSION = `"$version`"" | Set-Content app/version.py -Encoding utf8
+
       - name: Gerar o programa
         run: |
           python -m pip install -r requirements.txt pyinstaller
@@ -30,8 +35,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "1.0.${{ github.run_number }}" }
-          & $iscc /Qp "/DVersion=$version" packaging\fluencia.iss
+          & $iscc /Qp "/DVersion=$env:VERSION" packaging\fluencia.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Item dist/Fluencia-Instalador.exe | Select-Object Name, Length
 
@@ -57,6 +61,41 @@ jobs:
           $report = @(Get-Content test/report.txt -Encoding utf8)
           if ($report[-1] -ne "OK") { exit 1 }
 
+      - name: Testar a atualização pelo app
+        run: |
+          # Um servidor local anuncia a versão 99.0.0, que é o próprio instalador recém-gerado.
+          $site = New-Item -ItemType Directory -Force update-site
+          Copy-Item dist/Fluencia-Instalador.exe $site
+          $file = Get-Item "$site\Fluencia-Instalador.exe"
+          @{ tag_name = "v99.0.0"; assets = @(@{
+              name = $file.Name; size = $file.Length
+              digest = "sha256:" + (Get-FileHash $file).Hash.ToLower()
+              browser_download_url = "http://127.0.0.1:8099/$($file.Name)"
+          }) } | ConvertTo-Json -Depth 5 | Set-Content "$site\latest.json" -Encoding utf8NoBOM
+          $server = Start-Process python "-m http.server 8099 --bind 127.0.0.1 --directory `"$site`"" -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+
+          $exe = "$env:LOCALAPPDATA\Programs\Fluencia\Fluencia.exe"
+          $env:FLUENCIA_TEST_UPDATE_API = "http://127.0.0.1:8099/latest.json"
+          $old = Start-Process $exe "--self-test `"$PWD\test`"" -PassThru
+          Remove-Item env:FLUENCIA_TEST_UPDATE_API
+          if (-not $old.WaitForExit(300000)) { "O app não encerrou para atualizar"; $failed = $true }
+          $written = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
+            if ($new) { break }
+          }
+          Get-Content test/update-error.txt -ErrorAction SilentlyContinue
+          Start-Sleep 15
+          $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
+          "app antigo encerrou às $($old.ExitTime.ToString('HH:mm:ss')); novo aberto às $(@($new)[0].StartTime.ToString('HH:mm:ss')); processos: $(@($new).Count)"
+          "arquivos trocados às $((Get-Item $exe).LastWriteTime.ToString('HH:mm:ss')), versão $(Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String '^version')"
+          Get-Process Fluencia-Instalador* -ErrorAction SilentlyContinue | Select-Object Name, Id
+          Stop-Process $server
+          if ($failed -or @($new).Count -ne 1) { exit 1 }
+          Stop-Process $new
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -64,15 +103,10 @@ jobs:
           path: test/
           retention-days: 7
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Fluencia-Instalador
-          path: dist/Fluencia-Instalador.exe
-          compression-level: 0
-          retention-days: 14
-
       - name: Publicar a versão
-        if: github.ref_type == 'tag'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} dist/Fluencia-Instalador.exe --title "Fluência ${{ github.ref_name }}" --notes "Baixe e execute **Fluencia-Instalador.exe**. Para atualizar, basta executar por cima."
+        run: >
+          gh release create "v$env:VERSION" dist/Fluencia-Instalador.exe
+          --target ${{ github.sha }} --title "Fluência $env:VERSION" --notes-file NOVIDADES.md

@@ -43,6 +43,8 @@ from PySide6.QtWidgets import (
 from .config import ENV_FILE
 from .controller import RUNNING, Controller, State
 from .hotkey import display
+from .updater import Updater
+from .version import VERSION
 
 ACCENT, TEXT, SOFT, MUTED = "#4cc2ff", "#f3f3f3", "#b8b8b8", "#a8a8a8"
 WAITING, IDLE, LISTENING = "#e0a84a", "#7a7a7a", "#2f7da6"
@@ -415,6 +417,8 @@ class PaletteWindow(Panel):
 
         self.dot = Dot()
         self.status = ElidedLabel(Qt.TextElideMode.ElideRight, 13)
+        self.update_button = ActionButton("Atualizar", strong=True)
+        self.update_button.hide()
         self.history = ActionButton("Histórico", "Ctrl H")
         self.history.setToolTip("Ctrl H")
         self.compact = ActionButton("Compactar", "Ctrl M")
@@ -427,7 +431,7 @@ class PaletteWindow(Panel):
         footer.addWidget(self.dot)
         footer.addSpacing(4)
         footer.addWidget(self.status, 1)
-        for button in (self.history, self.compact, self.pause, self.toggle):
+        for button in (self.update_button, self.history, self.compact, self.pause, self.toggle):
             footer.addWidget(button)
 
         self.body.addLayout(top, 1)
@@ -504,9 +508,10 @@ class CompactWindow(Panel):
 class Shell(QObject):
     """Liga o controlador às duas formas da janela e decide qual está visível."""
 
-    def __init__(self, controller: Controller, settings: QSettings, history: "HistoryWindow"):
+    def __init__(self, controller: Controller, settings: QSettings, history: "HistoryWindow", updater: Updater):
         super().__init__()
         self._controller = controller
+        self._updater = updater
         self._history = history
         self._settings = settings
         self.on_top = settings.value("on_top", True, bool)
@@ -539,6 +544,11 @@ class Shell(QObject):
         controller.speaking_changed.connect(self._on_speaking)
         controller.transcript_changed.connect(self._on_transcript)
         controller.suggestions_changed.connect(self._on_suggestions)
+        self.palette.update_button.clicked.connect(updater.download)
+        updater.found.connect(lambda _: self._refresh())
+        updater.progress.connect(self._on_update_progress)
+        updater.failed.connect(self._on_update_failed)
+        updater.downloaded.connect(self._install_update)
         self._on_state(controller.state, self._message)
 
     @property
@@ -603,8 +613,39 @@ class Shell(QObject):
         in_session = state in (State.LIVE, State.PAUSED)
         self.palette.history.set_action("Histórico", "" if in_session else "Ctrl H")
         self.palette.compact.set_action("Compactar", "" if in_session else "Ctrl M")
+        self.palette.update_button.setVisible(bool(self._updater.version) and state is State.IDLE)
+        self.palette.update_button.setEnabled(not self._updater.busy)
+        self.palette.update_button.setToolTip(f"Baixa e instala a versão {self._updater.version}")
         self.palette.status.show_text(message, SOFT if state in (State.LIVE, State.IDLE) else TEXT)
         self._render()
+
+    def _refresh(self) -> None:
+        self._on_state(self._controller.state, self._message)
+
+    def _on_update_progress(self, message: str) -> None:
+        self.palette.update_button.setEnabled(False)
+        if self._controller.state is State.IDLE:
+            self.palette.status.show_text(message)
+
+    def _on_update_failed(self, message: str) -> None:
+        self._refresh()
+        if self._controller.state is State.IDLE:
+            self.palette.status.show_text(message)
+
+    def _install_update(self) -> None:
+        """Só reinicia o app quando não há nada em andamento; senão, o botão continua disponível."""
+        self._refresh()
+        if self._controller.state is not State.IDLE:
+            return
+        if self._controller.reviewing or self._history.editing:
+            self.palette.status.show_text("Termine a avaliação ou a edição para atualizar.")
+            return
+        try:
+            self._updater.install()
+        except OSError:
+            self.palette.status.show_text("Não foi possível abrir a atualização. Tente de novo.")
+            return
+        QApplication.exit(0)
 
     def _on_speaking(self, speaking: bool) -> None:
         color = ACCENT if speaking else DOT_COLOR[self._controller.state]
@@ -925,6 +966,10 @@ class HistoryWindow(Panel):
             QApplication.clipboard().setText(self._controller.review_request(session_id))
             self._request.set_action("Copiado")
 
+    @property
+    def editing(self) -> bool:
+        return self._editing
+
     def _escape(self) -> None:
         self._stop_editing() if self._editing else self.hide()
 
@@ -996,7 +1041,7 @@ class HistoryWindow(Panel):
 
 
 class Tray(QSystemTrayIcon):
-    def __init__(self, controller: Controller, shell: Shell, history: HistoryWindow, hotkey: str):
+    def __init__(self, controller: Controller, shell: Shell, history: HistoryWindow, hotkey: str, updater: Updater):
         super().__init__(dot_icon(WAITING))
         self._shell = shell
         self._menu = QMenu()
@@ -1011,6 +1056,11 @@ class Tray(QSystemTrayIcon):
         on_top.setChecked(shell.on_top)
         on_top.toggled.connect(shell.set_on_top)
         self._menu.addAction("Configurações", lambda: subprocess.Popen(["notepad.exe", str(ENV_FILE)]))
+        self._update = self._menu.addAction("Procurar atualização", lambda: updater.check(asked=True))
+        self._update.setVisible(updater.supported())
+        updater.found.connect(lambda version: self._offer(updater, version))
+        updater.current.connect(lambda: self.warn(f"Você já tem a versão mais recente ({VERSION})."))
+        updater.failed.connect(self.warn)
         self._menu.addSeparator()
         # exit, e não quit: quit pergunta às janelas, que recusam fechar para continuar na bandeja
         self.quit_action = self._menu.addAction("Sair", lambda: QApplication.exit(0))
@@ -1018,6 +1068,12 @@ class Tray(QSystemTrayIcon):
         self.activated.connect(self._on_activated)
         controller.state_changed.connect(self._on_state)
         self._on_state(controller.state, "Preparando o modelo de voz…")
+
+    def _offer(self, updater: Updater, version: str) -> None:
+        self._update.setText(f"Atualizar para a versão {version}")
+        self._update.triggered.disconnect()
+        self._update.triggered.connect(updater.download)
+        self.warn(f"A versão {version} está disponível. Clique em Atualizar na janela do Fluência.")
 
     def warn(self, message: str) -> None:
         self.showMessage("Fluência", message, self.icon(), 10_000)

@@ -45,3 +45,11 @@ Name: "{userstartup}\Fluência"; Filename: "{app}\Fluencia.exe"; Tasks: startup
 
 [Run]
 Filename: "{app}\Fluencia.exe"; Description: "Abrir o Fluência"; Flags: nowait postinstall skipifsilent
+; Atualização pelo próprio app: reabre sem perguntar
+Filename: "{app}\Fluencia.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;

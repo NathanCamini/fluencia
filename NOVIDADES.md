@@ -1,5 +1,11 @@
 # Novidades
 
+## 29 de dezembro de 2026
+
+- **Atualizar pelo app.** Quando há versão nova, o Fluência avisa e mostra o botão **Atualizar** na janela principal. Um clique baixa, instala e reabre o app. O histórico e as configurações são mantidos.
+- O app procura versões novas ao abrir e a cada 6 horas. Para procurar na hora, clique com o botão direito no ícone perto do relógio e escolha **Procurar atualização**.
+- A atualização só começa fora de uma sessão, de uma avaliação ou de uma edição.
+
 ## 28 de dezembro de 2026
 
 ### Janelas

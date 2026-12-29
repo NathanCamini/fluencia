@@ -5,9 +5,8 @@ Treino de conversação em idiomas para Windows 10 e 11. O app transcreve sua fa
 ## Instalar
 
 1. Instale o [Ollama](https://ollama.com/download), que roda a IA no seu computador.
-2. Em [Actions](https://github.com/NathanCamini/fluencia/actions/workflows/instalador.yml), abra a execução mais recente com o sinal verde. No fim da página, em **Artifacts**, baixe **Fluencia-Instalador**.
-3. Extraia o arquivo e execute `Fluencia-Instalador.exe`.
-4. Abra o **Fluência** pelo ícone. Na primeira vez, ele baixa os modelos de voz e de IA, cerca de 5 GB.
+2. Baixe e execute o [Fluencia-Instalador.exe](https://github.com/NathanCamini/fluencia/releases/latest/download/Fluencia-Instalador.exe).
+3. Abra o **Fluência** pelo ícone. Na primeira vez, ele baixa os modelos de voz e de IA, cerca de 5 GB.
 
 O instalador não tem assinatura digital, então o Windows pode exibir um aviso. Escolha **Mais informações** e **Executar assim mesmo**.
 
@@ -35,7 +34,7 @@ O que mudou em cada versão está em [NOVIDADES.md](NOVIDADES.md).
 
 ## Atualizar
 
-Baixe o instalador novo do mesmo jeito e execute por cima. O histórico e as configurações são mantidos.
+Quando houver versão nova, o app mostra o botão **Atualizar**. Para procurar na hora, use **Procurar atualização** no menu do ícone perto do relógio.
 
 ## Configurar
 
@@ -56,4 +55,4 @@ cd fluencia
 
 Nesse caso, a configuração é o arquivo `.env` da própria pasta, e `update.bat` baixa a versão nova. Para testar só a IA: `.venv\Scripts\python -m app.check`
 
-Cada envio à `main` gera e testa o instalador no GitHub Actions, onde ele fica por 14 dias. Uma tag `v*` também o publica em Releases, sem prazo.
+Cada envio de código à `main` gera, testa e publica uma versão em [Releases](https://github.com/NathanCamini/fluencia/releases) pelo GitHub Actions.
