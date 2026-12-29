@@ -1,16 +1,17 @@
 import time
+from collections.abc import Callable
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from ...cards.controller import CardsController
-from ...cards.markup import to_html
 from ...cards.srs import Kind, Rating, describe_delay
 from ..theme import ACCENT, LEARNING, MUTED, NEW, REVIEW, SOFT, TEXT
 from ..widgets import ActionButton, ElidedLabel, separator
 from ..window import Dialog
-from .fields import CardFields, open_menu
+from .fields import NoteEditor, open_menu
+from .view import CardView
 
 RATINGS = (
     (Rating.AGAIN, "Errei", "#ff8a80"),
@@ -64,8 +65,8 @@ class EditDialog(Dialog):
 
     def __init__(self, parent: QWidget, cards: CardsController, card):
         super().__init__(parent, "Editar cartão")
-        self.fields = CardFields(cards)
-        self.fields.load(cards.store.note(card["note_id"]), card["deck"])
+        self.fields = NoteEditor(cards)
+        self.fields.load(card["note_id"], card["deck"])
         self.fields.setMinimumSize(540, 340)
         save = ActionButton("Salvar", "Ctrl Enter", strong=True)
         save.setAutoDefault(False)
@@ -74,7 +75,7 @@ class EditDialog(Dialog):
         cancel = ActionButton("Cancelar", "Esc")
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
-        self.fields.edited.connect(lambda: save.setEnabled(bool(self.fields.front.toPlainText().strip())))
+        self.fields.edited.connect(lambda: save.setEnabled(self.fields.valid))
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         buttons.addWidget(save)
@@ -82,7 +83,6 @@ class EditDialog(Dialog):
         self.body.addWidget(self.fields, 1)
         self.body.addSpacing(10)
         self.body.addLayout(buttons)
-        self.fields.front.setFocus()
 
 
 class StudyView(QWidget):
@@ -98,6 +98,7 @@ class StudyView(QWidget):
         self.card = None
         self.revealed = False
         self._shown_at = 0.0
+        self.silent: Callable[[], bool] = lambda: False  # conversa em andamento: não tocar nada sozinho
 
         back = ActionButton("Baralhos", "Esc")
         back.clicked.connect(self.closed)
@@ -112,31 +113,7 @@ class StudyView(QWidget):
         header.addWidget(self._title, 1)
         header.addWidget(self._counts)
 
-        self._front, self._back = QLabel(), QLabel()
-        for face in (self._front, self._back):
-            face.setObjectName("face")
-            face.setTextFormat(Qt.TextFormat.RichText)
-            face.setWordWrap(True)
-            face.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            face.setMaximumWidth(660)
-        self._line = separator()
-        stage = QWidget()
-        stage.setObjectName("stage")
-        content = QVBoxLayout(stage)
-        content.setContentsMargins(30, 20, 30, 20)
-        content.setSpacing(18)
-        content.addStretch(1)
-        for widget in (self._front, self._line, self._back):
-            row = QHBoxLayout()
-            row.addStretch(1)
-            row.addWidget(widget, 20)
-            row.addStretch(1)
-            content.addLayout(row)
-        content.addStretch(1)
-        self._scroll = QScrollArea()
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setWidget(stage)
+        self.view = CardView(cards)
 
         self._show = ActionButton("Mostrar resposta", "Espaço", strong=True)
         self._show.clicked.connect(self.advance)
@@ -155,6 +132,8 @@ class StudyView(QWidget):
         self._status = ElidedLabel(Qt.TextElideMode.ElideRight, 13)
         self._undo = ActionButton("Desfazer", "Ctrl Z")
         self._undo.clicked.connect(self.undo)
+        self._listen = ActionButton("Ouvir", "R")
+        self._listen.clicked.connect(self.listen)
         self._edit = ActionButton("Editar", "E")
         self._edit.clicked.connect(self.edit)
         self._more = ActionButton("Mais ▾")
@@ -163,14 +142,14 @@ class StudyView(QWidget):
         footer.setContentsMargins(22, 8, 10, 8)
         footer.setSpacing(4)
         footer.addWidget(self._status, 1)
-        for button in (self._undo, self._edit, self._more, self._show):
+        for button in (self._undo, self._listen, self._edit, self._more, self._show):
             footer.addWidget(button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addLayout(header)
-        layout.addWidget(self._scroll, 1)
+        layout.addWidget(self.view, 1)
         layout.addWidget(separator())
         layout.addWidget(self._answers)
         layout.addLayout(footer)
@@ -185,8 +164,8 @@ class StudyView(QWidget):
         self.card = self._store.card(card_id) if card_id else self._store.next_card(self._deck_id)
         self.revealed = False
         self._shown_at = time.monotonic()
-        self._scroll.verticalScrollBar().setValue(0)
         self._render()
+        self._autoplay("q")
 
     def _render(self) -> None:
         card, counts = self.card, self._store.counts(self._deck_id)
@@ -203,20 +182,29 @@ class StudyView(QWidget):
         for button in (self._edit, self._more):
             button.setVisible(card is not None)
         self._undo.setVisible(self._store.can_undo)
-        self._line.setVisible(self.revealed)
-        self._back.setVisible(self.revealed)
         if card is None:
-            self._front.setText(
-                f'Pronto por hoje.<div style="font-size:14px; color:{SOFT}">{self._closing(counts)}</div>'
-            )
+            self.view.show_message("Pronto por hoje.", self._closing(counts))
         else:
-            front, back = (card["back"], card["front"]) if card["side"] else (card["front"], card["back"])
-            self._front.setText(_face(front))
-            self._back.setText(_face(back) or f'<span style="color:{MUTED}">(sem verso)</span>')
+            self.view.show_card(card, self.revealed)
             if self.revealed:
                 for rating, outcome in self._store.outcomes(card).items():
                     self.buttons[rating].show_delay(describe_delay(outcome.delay))
+        self._listen.setVisible(card is not None and self.view.has_sound)
         self.state_changed.emit()
+
+    def _autoplay(self, side: str) -> None:
+        """Toca os sons do lado que apareceu, a não ser que o microfone esteja em uso."""
+        if self.card is not None and self._cards.autoplay and not self.silent():
+            self.view.play(side)
+        else:
+            self._cards.player.stop()
+
+    def listen(self) -> None:
+        if self.card is not None:
+            self.view.play_all()
+
+    def leave(self) -> None:
+        self._cards.player.stop()
 
     @staticmethod
     def _closing(counts) -> str:
@@ -235,6 +223,8 @@ class StudyView(QWidget):
             return
         self.revealed = True
         self._render()
+        if self.view.sounds.get("a"):  # sem som no verso, o da frente termina de tocar
+            self._autoplay("a")
 
     def answer(self, rating: Rating) -> None:
         if self.card is None or not self.revealed:
@@ -253,12 +243,8 @@ class StudyView(QWidget):
             return
         dialog = EditDialog(self.window(), self._cards, self.card)
         if dialog.exec():
-            fields, card = dialog.fields, self.card
-            self._store.update_note(
-                card["note_id"], fields.front.toPlainText(), fields.back.toPlainText(), fields.tag_list, fields.kind
-            )
-            if fields.deck.name != card["deck"]:
-                self._store.move_note(card["note_id"], self._store.deck_named(fields.deck.name))
+            card = self.card
+            dialog.fields.save()
             self.card = self._store.card(card["id"])
             if self.card is None:  # o lado invertido foi removido
                 self._next()
@@ -269,6 +255,11 @@ class StudyView(QWidget):
         menu.addAction("Deixar para amanhã\t-", self.bury)
         menu.addAction("Suspender\t@", self.suspend)
         menu.addAction("Excluir cartão", self._delete)
+        menu.addSeparator()
+        autoplay = menu.addAction("Tocar áudios automaticamente")
+        autoplay.setCheckable(True)
+        autoplay.setChecked(self._cards.autoplay)
+        autoplay.toggled.connect(lambda on: setattr(self._cards, "autoplay", on))
         open_menu(self._more, menu)
 
     def bury(self) -> None:
@@ -285,12 +276,7 @@ class StudyView(QWidget):
 
     def _delete(self) -> None:
         self._store.delete_notes([self.card["id"]])
+        self._cards.clean_media()
         self._status.show_text("Cartão excluído.", SOFT)
         self._next()
 
-
-def _face(text: str) -> str:
-    """Frente ou verso, com o texto longo em letra menor."""
-    size = 24 if len(text) < 80 else 19 if len(text) < 260 else 16
-    marked = to_html(text).replace("<s>", f'<s style="color:{MUTED}">')
-    return f'<div style="font-size:{size}px; line-height:135%">{marked}</div>' if text.strip() else ""

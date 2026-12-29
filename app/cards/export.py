@@ -3,34 +3,15 @@
 import csv
 import hashlib
 import json
-import re
 import sqlite3
 import tempfile
 import time
 import zipfile
 from pathlib import Path
 
-from .markup import to_html
+from . import media
+from .notetypes import IMPORTED, content, strip_html
 from .srs import Kind, Options, day_start, study_day
-
-FIELDS = ("Frente", "Verso")
-CSS = """.card { font-family: arial; font-size: 20px; line-height: 1.5; text-align: center; }
-s { opacity: 0.6; }"""
-FORWARD = {
-    "name": "Cartão 1",
-    "front": "{{Frente}}",
-    "back": "{{FrontSide}}\n\n<hr id=answer>\n\n{{Verso}}",
-}
-BACKWARD = {
-    "name": "Cartão 2",
-    "front": "{{Verso}}",
-    "back": "{{FrontSide}}\n\n<hr id=answer>\n\n{{Frente}}",
-}
-# Os números são fixos para que exportar de novo não crie outro tipo de nota no Anki.
-MODELS = {
-    "basic": {"id": 1767000000001, "name": "Fluencia", "templates": [FORWARD]},
-    "reversed": {"id": 1767000000002, "name": "Fluencia (e invertido)", "templates": [FORWARD, BACKWARD]},
-}
 
 SCHEMA = """
 CREATE TABLE col (id integer primary key, crt integer not null, mod integer not null, scm integer not null,
@@ -55,35 +36,6 @@ CREATE INDEX ix_cards_sched on cards (did, queue, due);
 CREATE INDEX ix_revlog_cid on revlog (cid);
 CREATE INDEX ix_notes_csum on notes (csum);
 """
-
-
-def _model(model: dict, now: int) -> dict:
-    return {
-        "id": model["id"],
-        "name": model["name"],
-        "type": 0,
-        "mod": now,
-        "usn": -1,
-        "sortf": 0,
-        "did": None,
-        "tmpls": [
-            {
-                "name": t["name"], "ord": i, "qfmt": t["front"], "afmt": t["back"],
-                "bqfmt": "", "bafmt": "", "did": None,
-            }
-            for i, t in enumerate(model["templates"])
-        ],
-        "flds": [
-            {"name": name, "ord": i, "sticky": False, "rtl": False, "font": "Arial", "size": 20}
-            for i, name in enumerate(FIELDS)
-        ],
-        "css": CSS,
-        "latexPre": "\\documentclass[12pt]{article}\n\\begin{document}\n",
-        "latexPost": "\\end{document}",
-        "req": [[i, "any", [i]] for i in range(len(model["templates"]))],
-        "tags": [],
-        "vers": [],
-    }  # fmt: skip
 
 
 def _deck(deck_id: int, name: str, config: int, now: int) -> dict:
@@ -115,9 +67,14 @@ def _config(config_id: int, name: str, options: Options, now: int) -> dict:
     }  # fmt: skip
 
 
-def _checksum(field: str) -> int:
-    text = re.sub(r"<[^>]*>", "", field)
+def _checksum(text: str) -> int:
     return int(hashlib.sha1(text.encode()).hexdigest()[:8], 16)
+
+
+def _types_and_fields(rows: dict) -> tuple[dict[int, dict], dict[int, tuple[dict, list[str]]]]:
+    """Tipos de nota usados e o conteúdo de cada nota."""
+    notes = {note["id"]: content(note, rows["notetypes"]) for note in rows["notes"]}
+    return {notetype["id"]: notetype for notetype, _ in notes.values()}, notes
 
 
 def _card_row(card: dict, steps: int, first_day: int, now: int) -> tuple:
@@ -147,11 +104,12 @@ def write_apkg(rows: dict[str, list[dict]], path: Path) -> None:
         if custom:
             configs[str(deck["id"])] = _config(deck["id"], deck["name"], options[deck["id"]], now)
         decks[str(deck["id"])] = _deck(deck["id"], deck["name"], deck["id"] if custom else 1, now)
-    models = {str(m["id"]): _model(m, now) for m in MODELS.values()}
+    types, notes = _types_and_fields(rows)
+    models = {str(i): notetype for i, notetype in types.items()}
     settings = {
         "nextPos": len(rows["cards"]) + 1, "estTimes": True, "activeDecks": [1], "sortType": "noteFld",
         "sortBackwards": False, "addToCur": True, "curDeck": 1, "newSpread": 0, "dueCounts": True,
-        "collapseTime": 1200, "timeLim": 0, "schedVer": 2, "curModel": str(MODELS["basic"]["id"]),
+        "collapseTime": 1200, "timeLim": 0, "schedVer": 2, "curModel": next(iter(models)),
     }  # fmt: skip
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -166,13 +124,14 @@ def write_apkg(rows: dict[str, list[dict]], path: Path) -> None:
             ),  # fmt: skip
         )
         for note in rows["notes"]:
-            front, back = to_html(note["front"]), to_html(note["back"])
+            notetype, fields = notes[note["id"]]
+            sort = strip_html(fields[min(notetype.get("sortf") or 0, len(fields) - 1)])
             tags = f" {note['tags']} " if note["tags"] else ""
             db.execute(
                 "INSERT INTO notes VALUES (?,?,?,?,-1,?,?,?,?,0,'')",
                 (
-                    note["id"], note["guid"], MODELS[note["kind"]]["id"], note["modified_at"],
-                    tags, f"{front}\x1f{back}", re.sub(r"<[^>]*>", "", front), _checksum(front),
+                    note["id"], note["guid"], notetype["id"], note["modified_at"],
+                    tags, "\x1f".join(fields), sort, _checksum(strip_html(fields[0])),
                 ),  # fmt: skip
             )
         for card in rows["cards"]:
@@ -187,35 +146,55 @@ def write_apkg(rows: dict[str, list[dict]], path: Path) -> None:
             [
                 (
                     r["id"], r["card_id"], r["rating"], r["interval"], r["last_interval"],
-                    round(r["ease"] * 1000), r["duration_ms"], {0: 0, 1: 0, 2: 1, 3: 2}[r["kind"]],
+                    round(r["ease"] * 1000), r["duration_ms"], max(0, r["kind"] - 1),
                 )
                 for r in rows["reviews"]
             ],  # fmt: skip
         )
         db.commit()
         db.close()
+        used = media.used_names(types.values(), (value for _, fields in notes.values() for value in fields))
+        files = [found for name in sorted(used) if (found := media.path_of(name))]
         partial = path.with_suffix(".tmp")
-        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as package:
-            package.write(file, "collection.anki2")
-            package.writestr("media", "{}")
-        partial.replace(path)
+        try:
+            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as package:
+                package.write(file, "collection.anki2")
+                package.writestr("media", json.dumps({str(i): f.name for i, f in enumerate(files)}))
+                for i, found in enumerate(files):
+                    package.write(found, str(i), zipfile.ZIP_STORED)  # áudio e imagem já vêm comprimidos
+            partial.replace(path)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 def write_csv(rows: dict[str, list[dict]], path: Path) -> None:
     """Texto que o Anki importa sem configuração, com baralho e etiquetas em colunas.
 
-    Não cita o tipo de nota, que tem outro nome em cada idioma do Anki: serve qualquer um de frente e
-    verso. Por isso, a nota "e invertido" vira duas linhas.
+    Só com notas simples, não cita o tipo, que tem outro nome em cada idioma do Anki: serve qualquer um de
+    frente e verso. Por isso, a nota "e invertido" vira duas linhas. Com notas importadas, cada linha diz seu
+    tipo, no mesmo formato da exportação do Anki.
     """
     decks = {d["id"]: d["name"] for d in rows["decks"]}
     note_deck = {c["note_id"]: decks[c["deck_id"]] for c in reversed(rows["cards"])}
-    # Sem "#columns": com ele, o Anki casa as colunas pelo nome do campo, que muda conforme o idioma.
-    headers = ("separator:Comma", "html:true", "deck column:3", "tags column:4", "guid column:5")
+    _, notes = _types_and_fields(rows)
+    simple = all(note["kind"] != IMPORTED for note in rows["notes"])
+    if simple:
+        # Sem "#columns": com ele, o Anki casa as colunas pelo nome do campo, que muda conforme o idioma.
+        headers = ("separator:Comma", "html:true", "deck column:3", "tags column:4", "guid column:5")
+    else:
+        headers = (
+            "separator:Comma", "html:true", "guid column:1", "notetype column:2", "deck column:3", "tags column:4",
+        )  # fmt: skip
+    width = max(len(fields) for _, fields in notes.values())
     with open(path, "w", encoding="utf-8", newline="") as file:
         file.writelines(f"#{header}\n" for header in headers)
         writer = csv.writer(file, quoting=csv.QUOTE_ALL, lineterminator="\n")
         for note in rows["notes"]:
-            deck, sides = note_deck[note["id"]], (to_html(note["front"]), to_html(note["back"]))
-            writer.writerow((*sides, deck, note["tags"], note["guid"]))
+            deck, (notetype, fields) = note_deck[note["id"]], notes[note["id"]]
+            if not simple:
+                blank = [""] * (width - len(fields))
+                writer.writerow((note["guid"], notetype["name"], deck, note["tags"], *fields, *blank))
+                continue
+            writer.writerow((*fields, deck, note["tags"], note["guid"]))
             if note["kind"] == "reversed":
-                writer.writerow((*reversed(sides), deck, note["tags"], f"{note['guid']}-2"))
+                writer.writerow((*reversed(fields), deck, note["tags"], f"{note['guid']}-2"))

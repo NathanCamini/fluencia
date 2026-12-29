@@ -9,7 +9,7 @@ from app.config import DATA_DIR, load_config
 if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-from PySide6.QtCore import QLockFile, QSettings  # noqa: E402
+from PySide6.QtCore import QLockFile, QSettings, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app.ai import AI  # noqa: E402
@@ -18,10 +18,10 @@ from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
 from app.reading.controller import ReadingController  # noqa: E402
+from app.ui.cards.view import register_scheme  # noqa: E402
 from app.ui.shell import Shell  # noqa: E402
 from app.ui.theme import STYLE  # noqa: E402
 from app.ui.tray import Tray  # noqa: E402
-from app.ui.window import WindowMover  # noqa: E402
 from app.updater import RELEASE_API, Updater  # noqa: E402
 from app.version import VERSION  # noqa: E402
 
@@ -36,6 +36,9 @@ def main() -> int:
         ],
     )
 
+    # O motor que mostra os cartões importados pede estes dois ajustes antes do QApplication.
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    register_scheme()
     app = QApplication(sys.argv)
     app.setApplicationName("Fluencia")
     app.setQuitOnLastWindowClosed(False)
@@ -63,7 +66,6 @@ def main() -> int:
     updater = Updater(os.environ.get("FLUENCIA_TEST_UPDATE_API", RELEASE_API) if testing else RELEASE_API)
     shell = Shell(controller, reading, cards, settings, updater, lambda message: tray.warn(message))
     tray = Tray(controller, shell, cfg.hotkey, updater)
-    WindowMover(app)  # pertence ao app, que o mantém ativo
     hotkey = GlobalHotkey()
     hotkey.pressed.connect(shell.toggle_visible)
     hotkey.failed.connect(tray.warn)

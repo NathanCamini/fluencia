@@ -141,6 +141,7 @@ class DecksView(QWidget):
     study = Signal(object)  # o id não cabe em um int do Qt
     browse = Signal(object)  # id do baralho, ou None para todos
     create = Signal()
+    import_requested = Signal()
 
     def __init__(self, cards: CardsController):
         super().__init__()
@@ -169,7 +170,7 @@ class DecksView(QWidget):
         self.list.customContextMenuRequested.connect(self._context_menu)
         self._empty = label(
             "Seus baralhos aparecem aqui.\n\nCrie cartões a partir de uma frase da Leitura, de uma conversa do"
-            " Histórico ou em Adicionar.",
+            " Histórico ou em Adicionar, ou importe um baralho do Anki.",
             "hint",
         )
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -215,6 +216,9 @@ class DecksView(QWidget):
         export.addStretch(1)
         self._export_row = QWidget()
         self._export_row.setLayout(export)
+        self._import = ActionButton("Importar baralho", "I")
+        self._import.setToolTip("Pacotes do Anki, planilhas, textos ou o Anki aberto")
+        self._import.clicked.connect(self.import_requested)
 
         self._status = ElidedLabel(Qt.TextElideMode.ElideRight, 13)
         self._more = ActionButton("Baralho ▾")
@@ -229,7 +233,7 @@ class DecksView(QWidget):
         footer.setContentsMargins(22, 4, 10, 8)
         footer.setSpacing(4)
         footer.addWidget(self._status, 1)
-        for button in (self._reveal, self._more, self._browse, self._add, self._start):
+        for button in (self._reveal, self._more, self._browse, self._import, self._add, self._start):
             footer.addWidget(button)
 
         layout = QVBoxLayout(self)
@@ -372,6 +376,7 @@ class DecksView(QWidget):
         )
         if dialog.exec():
             store.delete_deck(deck_id)
+            self._cards.clean_media()
             self._cards.changed.emit()
 
     # ---------- exportação ----------

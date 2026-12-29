@@ -1,9 +1,20 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import QPoint, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLineEdit,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...cards.controller import CardsController
+from ...cards.notetypes import IMPORTED, field_names
 from ...cards.store import split_tags
 from ..widgets import ActionButton, TabButton, label
 from ..window import Dialog
@@ -152,3 +163,106 @@ class CardFields(QWidget):
         self.reversed.blockSignals(True)
         self.reversed.setChecked(note["kind"] == "reversed")
         self.reversed.blockSignals(False)
+
+
+class ImportedFields(QWidget):
+    """Todos os campos de uma nota importada, com o HTML à vista."""
+
+    edited = Signal()
+
+    def __init__(self, cards: CardsController):
+        super().__init__()
+        self._fields: list[QPlainTextEdit] = []
+        self._area = QScrollArea()
+        self._area.setWidgetResizable(True)
+        self.tags = QLineEdit()
+        self.tags.setObjectName("field")
+        self.tags.setAccessibleName("Etiquetas")
+        self.tags.setPlaceholderText("Etiquetas, separadas por espaço")
+        self.tags.textEdited.connect(lambda _: self.edited.emit())
+        self.deck = DeckButton(cards)
+        self.deck.chosen.connect(self.edited)
+        self._type = label(name="hint")
+        options = QHBoxLayout()
+        options.addWidget(self.deck)
+        options.addStretch(1)
+        options.addWidget(self._type)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(self._area, 1)
+        layout.addWidget(self.tags)
+        layout.addLayout(options)
+
+    def load(self, notetype: dict, values: list[str], tags: str, deck: str) -> None:
+        stage = QWidget()
+        stage.setObjectName("stage")
+        layout = QVBoxLayout(stage)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(6)
+        self._fields = []
+        for name, value in zip(field_names(notetype), values):
+            field = QPlainTextEdit(value)
+            field.setAccessibleName(name)
+            field.setTabChangesFocus(True)
+            field.setFixedHeight(64 if len(value) < 90 else 110)
+            field.textChanged.connect(self.edited)
+            self._fields.append(field)
+            layout.addWidget(label(name, "section"))
+            layout.addWidget(field)
+        layout.addStretch(1)
+        self._area.setWidget(stage)
+        self.tags.setText(tags)
+        self.deck.set_name(deck)
+        self._type.setText(notetype["name"])
+
+    @property
+    def values(self) -> list[str]:
+        return [field.toPlainText() for field in self._fields]
+
+
+class NoteEditor(QStackedWidget):
+    """Edita qualquer nota: frente e verso, ou os campos do tipo importado."""
+
+    edited = Signal()
+
+    def __init__(self, cards: CardsController):
+        super().__init__()
+        self._store = cards.store
+        self.simple, self.imported = CardFields(cards), ImportedFields(cards)
+        self._note_id, self._deck = 0, ""
+        for fields in (self.simple, self.imported):
+            fields.edited.connect(self.edited)
+            self.addWidget(fields)
+
+    def load(self, note_id: int, deck: str) -> None:
+        note = self._store.note(note_id)
+        self._note_id, self._deck = note_id, deck
+        if note["kind"] == IMPORTED:
+            self.imported.load(*self._store.content(note_id), note["tags"], deck)
+            self.setCurrentWidget(self.imported)
+        else:
+            self.simple.load(note, deck)
+            self.setCurrentWidget(self.simple)
+
+    @property
+    def valid(self) -> bool:
+        if self.currentWidget() is self.imported:
+            return any(value.strip() for value in self.imported.values)
+        return bool(self.simple.front.toPlainText().strip())
+
+    def save(self) -> bool:
+        """Grava a nota. Retorna se surgiram ou sumiram cartões."""
+        store, fields = self._store, self.currentWidget()
+        before = store.card_count(self._note_id)
+        tags = split_tags(fields.tags.text())
+        if fields is self.imported:
+            store.update_fields(self._note_id, fields.values, tags)
+        else:
+            store.update_note(
+                self._note_id, fields.front.toPlainText(), fields.back.toPlainText(), tags, fields.kind
+            )
+        if fields.deck.name != self._deck:
+            store.move_note(self._note_id, store.deck_named(fields.deck.name))
+            self._deck = fields.deck.name
+        return store.card_count(self._note_id) != before

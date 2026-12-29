@@ -1,7 +1,7 @@
 """Fluencia.exe --self-test PASTA -> confere o programa empacotado e grava um relatório.
 
-Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 16 bits) e
-book.pdf, e OLLAMA_URL deve apontar para um Ollama simulado.
+Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 16 bits), book.pdf e
+baralho.apkg, e OLLAMA_URL deve apontar para um Ollama simulado.
 """
 
 import ctypes
@@ -16,10 +16,11 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEventLoop, QPoint, QTimer
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, QTimer
 from PySide6.QtWidgets import QApplication
 
 from .audio import FRAME, Segmenter
+from .cards import media
 from .controller import State
 from .ui.shell import CARDS, HISTORY, READING, TALK
 
@@ -45,6 +46,7 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
             lines += _speech(controller, target / "speech.wav")
             lines += _reading(reading, shell, target)
             lines += _cards(reading, shell, target)
+            lines += _imported(shell, target)
             lines += _screens(controller, shell, target)
             lines += _interaction(controller, shell)
             lines.append("OK")
@@ -173,6 +175,111 @@ def _cards(reading, shell, target: Path) -> list[str]:
     cards.store.delete_deck(found[0]["deck_id"])
     cards.changed.emit()
     return [f"cartões: intervalos {delays}, {', '.join(message for message, _ in exported)}"]
+
+
+def _imported(shell, target: Path) -> list[str]:
+    """Importa um pacote moderno do Anki, estuda um cartão com som e imagem e exporta de volta."""
+    from .cards.player import decode
+    from .ui.cards.importing import ImportDialog
+
+    page, cards = shell.cards, shell.cards._cards
+    store, study = cards.store, page.study
+    dialog = ImportDialog(shell.main, cards, target / "baralho.apkg")
+    dialog.show()
+    _wait(lambda: dialog._page is dialog._review or dialog.status.text())
+    assert dialog._page is dialog._review, dialog.status.text()
+    assert dialog.grab().save(str(target / "importar.png"))
+    dialog.accept_button.click()
+    _wait(lambda: dialog.report or dialog.status.text())
+    assert dialog.report, dialog.status.text()
+    report = dialog.report
+    dialog.reject()
+    assert (report.added, report.cards, report.media_new) == (7, 8, 7), report
+
+    lengths = []
+    for suffix in ("mp3", "ogg", "opus", "flac", "m4a", "wav"):
+        blocks = list(decode(media.path_of(f"sun.{suffix}"), 44100))
+        lengths.append(f"{suffix} {sum(map(len, blocks)) / 44100:.2f} s")
+
+    def loaded() -> None:
+        _wait(lambda: not study.view._web.page().isLoading())
+        until = time.monotonic() + 1.5
+        _wait(lambda: time.monotonic() > until)
+
+    def script(code: str):
+        found: list = []
+        study.view._web.page().runJavaScript(code, 0, found.append)
+        _wait(lambda: found)
+        return found[0]
+
+    shell.open_tab(CARDS)
+    page.show_decks()
+    page.decks._select(store.deck_named("Importado::Natureza"))
+    _perform(lambda: _press(0x0D))
+    loaded()
+    assert study.view.has_sound, "o cartão veio sem som"
+    where = f"ativa {shell.main.isActiveWindow()}, foco {QApplication.focusWidget()}"
+    _perform(lambda: _press(0x20))
+    loaded()
+    assert study.revealed, f"{where}; a barra de espaço não chegou ao estudo"
+    text = " ".join(script("document.body.innerText").split())
+    assert "sun" in text and "sol" in text, text
+    assert script("document.images[0].naturalWidth") == 320, "a imagem não abriu"
+
+    # O que aparece de fato na tela, já composto pelo Windows
+    box = script("(r => `${r.x + r.width / 2} ${r.y + r.height / 2}`)(document.images[0].getBoundingClientRect())")
+    web = study.view._web
+    screen = QApplication.primaryScreen()
+    picture = screen.grabWindow(0)
+    picture.save(str(target / "tela.png"))
+    ratio = picture.devicePixelRatio()
+
+    def color(point: QPoint) -> str:
+        return picture.toImage().pixelColor(int(point.x() * ratio), int(point.y() * ratio)).name()
+
+    seen = color(web.mapToGlobal(QPointF(*map(float, box.split()))).toPoint())
+    around = color(web.mapToGlobal(QPoint(12, web.height() - 12)))
+    assert seen == "#ffd166" and around == "#202020", f"cores na tela: imagem {seen}, fundo {around}"
+
+    before = shell.main.pos()
+    grip = web.mapToGlobal(QPoint(30, web.height() - 40)) * ratio
+    _perform(lambda: _drag((int(grip.x()), int(grip.y())), (int(grip.x()) + 60, int(grip.y()) + 30)))
+    moved = shell.main.pos() - before
+    assert moved.manhattanLength() > 20, f"arrastar pelo cartão não moveu a janela: {moved}"
+    shell.main.move(before)
+
+    _perform(lambda: _drag((int(grip.x()), int(grip.y())), (int(grip.x()), int(grip.y()))))  # um clique simples
+    answered = study.card["id"]
+    _perform(lambda: _press(ord("3")))
+    assert study.card["id"] != answered, "depois de clicar no cartão, o teclado parou de responder"
+    page.show_decks()
+    page.decks._select(store.deck_named("Importado"))
+    messages: list = []
+    cards.exported.connect(lambda message, path: messages.append((message, path)))
+    page.decks.export("apkg")
+    _wait(lambda: messages)
+    assert messages[0][1], messages[0][0]
+    shutil.move(messages[0][1], target / "importado.apkg")
+    store.delete_deck(store.deck_named("Importado"))
+    cards.clean_media()
+    _wait(lambda: not list(media.FOLDER.iterdir()))
+    page.decks.reload()
+    return [f"importação: {report.added} notas, {report.cards} cartões, {text!r}, imagem {seen}, {', '.join(lengths)}"]
+
+
+def _drag(start: tuple[int, int], end: tuple[int, int]) -> None:
+    """Arrasto com o mouse de verdade, em pontos da tela."""
+    user32 = ctypes.windll.user32
+    user32.SetCursorPos(*start)
+    time.sleep(0.1)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    time.sleep(0.1)
+    for step in range(1, 13):
+        user32.SetCursorPos(*(a + (b - a) * step // 12 for a, b in zip(start, end)))
+        time.sleep(0.03)
+    time.sleep(0.2)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+    time.sleep(0.2)
 
 
 def _speech(controller, path: Path) -> list[str]:

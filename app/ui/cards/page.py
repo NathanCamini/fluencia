@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QStackedWidget, QVBoxLayout
 
@@ -7,6 +9,7 @@ from ..window import Page
 from .browse import BrowseView
 from .create import CardDialog
 from .decks import DecksView
+from .importing import ImportDialog, dropped_file
 from .study import StudyView
 
 
@@ -32,6 +35,8 @@ class CardsPage(Page):
         self.study.closed.connect(self.show_decks)
         self.browser.closed.connect(self.show_decks)
         self.decks.create.connect(self.create)
+        self.decks.import_requested.connect(self.import_deck)
+        self.setAcceptDrops(True)
         self.browser.create.connect(self.create)
         self.study.state_changed.connect(self.shortcuts_changed)
 
@@ -43,6 +48,7 @@ class CardsPage(Page):
         return [
             ("Return", decks.start, on(decks)),
             ("A", self.create, on(decks)),
+            ("I", self.import_deck, on(decks)),
             ("B", decks.open_browser, on(decks)),
             ("Escape", lambda: self.window().hide(), on(decks)),
             ("Space", study.advance, on(study)),
@@ -52,11 +58,13 @@ class CardsPage(Page):
                 for rating in Rating
             ),
             ("Ctrl+Z", study.undo, on(study)),
+            ("R", study.listen, on(study)),
             ("E", study.edit, on(study)),
             ("-", study.bury, on(study)),
             ("@", study.suspend, on(study)),
             ("Escape", self.show_decks, on(study)),
             ("Ctrl+N", self.create, on(browser)),
+            ("Ctrl+R", browser.listen, on(browser)),
             ("Escape", self.show_decks, on(browser)),
         ]
 
@@ -75,6 +83,7 @@ class CardsPage(Page):
 
     def show_decks(self) -> None:
         self.browser.save()
+        self.study.leave()
         self._open(self.decks)
         self.decks.reload()
         self.window().setFocus()
@@ -86,6 +95,26 @@ class CardsPage(Page):
     def open_browser(self, deck_id: int | None) -> None:
         self.browser.open(deck_id)
         self._open(self.browser)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.study.leave()
+
+    def dragEnterEvent(self, event) -> None:
+        if dropped_file(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        if path := dropped_file(event):
+            self.import_deck(path)
+
+    def import_deck(self, path: Path | None = None) -> None:
+        self.browser.save()
+        ImportDialog(self.window(), self._cards, path).exec()
+        if self._stack.currentWidget() is self.browser:
+            self.browser.reload()
+        elif self._stack.currentWidget() is self.study:
+            self.show_decks()  # o cartão que estava aberto pode ter mudado
 
     def create(self) -> None:
         dialog = CardDialog(self.window(), self._cards, repeat=True)

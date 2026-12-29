@@ -29,6 +29,8 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 
 **Cartões:** na Leitura, **Adicionar ao baralho** (`A`) cria um cartão com a frase; no modo parágrafo, clique antes na frase. No Histórico, **Criar cartões** aceita um trecho, a sessão inteira ou as correções da avaliação, e pergunta se vai a sua fala, a versão corrigida ou as duas. Na aba, **Estudar** mostra os cartões do dia.
 
+**Importar baralhos:** na aba Cartões, **Importar baralho** (`I`), ou arraste o arquivo para a janela. Aceita `.apkg` e `.colpkg` de qualquer versão do Anki, `.txt`, `.csv` e `.tsv` com as diretivas do Anki, e os baralhos do Anki aberto, com o AnkiConnect. Antes de gravar, escolha o que fazer com notas repetidas, se o progresso vem junto e o baralho de destino. Áudios, imagens, modelos e lacunas (cloze) aparecem como no Anki e saem de novo na exportação.
+
 **Exportar para o Anki:** na aba Cartões, um clique salva em Downloads o `.apkg` (com o progresso) ou o `.csv`. **Enviar ao Anki aberto** exige o complemento [AnkiConnect](https://ankiweb.net/shared/info/2055492159) no Anki do computador; reenviar atualiza as notas, sem repetir.
 
 | Atalho | Onde | Ação |
@@ -46,9 +48,10 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 | A | Leitura | Adicionar ao baralho |
 | Esc | Leitura | Voltar à biblioteca |
 | Ctrl S | Histórico | Salvar a edição da transcrição |
-| Enter, A e B | Cartões | Estudar, adicionar e ver os cartões do baralho |
+| Enter, A, B e I | Cartões | Estudar, adicionar, ver os cartões e importar |
 | Espaço | Estudo | Mostrar a resposta; depois, responder Bom |
 | 1, 2, 3 e 4 | Estudo | Errei, Difícil, Bom e Fácil |
+| R | Estudo | Ouvir o áudio do cartão |
 | Ctrl Z | Estudo | Desfazer a última resposta |
 | E, - e @ | Estudo | Editar, deixar para amanhã e suspender |
 | Ctrl Enter | Novo cartão | Adicionar |
@@ -80,7 +83,7 @@ Clique com o botão direito no ícone perto do relógio e escolha **Configuraç�
 
 Provedores: `ollama`, `gemini`, `anthropic` e `openai`. A avaliação também aceita `claude_code`.
 
-As conversas, os livros, os cartões, as configurações e o log ficam em `%LOCALAPPDATA%\Fluencia`.
+As conversas, os livros, os cartões, as configurações e o log ficam em `%LOCALAPPDATA%\Fluencia`; os áudios e as imagens dos cartões, na pasta `media`.
 
 ## Executar pelo código
 
@@ -121,15 +124,22 @@ fluencia/
 │   │   ├── srs.py          # agendamento SM-2, igual ao do Anki
 │   │   ├── store.py        # baralhos, notas, filas de estudo e busca
 │   │   ├── markup.py       # negrito e riscado, para HTML
+│   │   ├── notetypes.py    # tipos de nota, do app e importados
+│   │   ├── render.py       # modelos, filtros e lacunas, como no Anki
+│   │   ├── package.py      # leitura de .apkg e .colpkg
+│   │   ├── textfile.py     # leitura de .txt, .csv e .tsv
+│   │   ├── importer.py     # duplicatas, progresso e gravação
+│   │   ├── media.py        # pasta de áudios e imagens
+│   │   ├── player.py       # áudio dos cartões
 │   │   ├── export.py       # .apkg e .csv
-│   │   ├── anki_connect.py # envio ao Anki aberto
-│   │   └── controller.py   # pedidos à IA e exportação
+│   │   ├── anki_connect.py # troca com o Anki aberto
+│   │   └── controller.py   # pedidos à IA, importação e exportação
 │   └── ui/
 │       ├── window.py       # janela com abas, arraste e confirmação
 │       ├── talk.py         # aba Conversa e barra compacta
 │       ├── reading.py      # aba Leitura
 │       ├── history.py      # aba Histórico
-│       ├── cards/          # aba Cartões: baralhos, estudo, navegador e criação
+│       ├── cards/          # aba Cartões: baralhos, estudo, navegador, criação e importação
 │       ├── shell.py        # passagem entre abas e janelas
 │       ├── tray.py         # ícone perto do relógio
 │       └── theme.py, widgets.py

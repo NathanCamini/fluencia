@@ -1,5 +1,16 @@
 # Novidades
 
+## 29 de dezembro de 2026: importar baralhos do Anki
+
+- **Importar baralho** (`I`) na aba Cartões, ou arraste o arquivo para a janela: `.apkg` e `.colpkg` de qualquer versão do Anki, `.txt`, `.csv` e `.tsv`.
+- **Buscar no Anki aberto** traz os baralhos direto do Anki do computador, com o complemento AnkiConnect (código 2055492159).
+- Antes de gravar, você escolhe: atualizar, ignorar ou duplicar as notas que já existem; manter o progresso do Anki ou começar do zero; manter os baralhos do arquivo ou juntar tudo em um.
+- Em textos e planilhas, clique no cabeçalho de cada coluna para dizer o que ela é: frente, verso, etiquetas, baralho.
+- Os cartões importados aparecem com o modelo original: imagens, formatação, vários campos e lacunas (cloze). O áudio toca sozinho; `R` repete, e **Mais ▾** desliga.
+- Em **Ver cartões**, a nota importada abre em **Ver**; **Editar** mostra todos os campos.
+- A exportação leva tudo de volta: modelos, áudios, imagens e progresso.
+- O instalador ficou maior, cerca de 190 MB, por causa do motor que mostra os cartões.
+
 ## 29 de dezembro de 2026: aba Cartões e tradutor melhor
 
 ### Cartões (`Ctrl 4`)

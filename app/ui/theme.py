@@ -63,6 +63,12 @@ QSlider::handle:horizontal {{
 QTextBrowser, QListWidget {{
     background: transparent; border: 0; outline: 0; selection-background-color: #2b5f7a;
 }}
+QTableWidget {{ background: rgba(255, 255, 255, 8); border: 0; border-radius: 8px; padding: 4px; }}
+QTableWidget::item {{ padding: 0 10px; color: {SOFT}; }}
+QProgressBar {{ background: rgba(255, 255, 255, 26); border: 0; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
+QScrollBar:horizontal {{ height: 8px; background: transparent; }}
+QScrollBar::handle:horizontal {{ background: rgba(255, 255, 255, 50); border-radius: 4px; min-width: 24px; }}
 QScrollBar:vertical {{ width: 8px; background: transparent; }}
 QScrollBar::handle:vertical {{
     background: rgba(255, 255, 255, 50); border-radius: 4px; min-height: 24px;
@@ -73,6 +79,7 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 QMenu {{ background: #262626; border: 1px solid #434343; padding: 4px; }}
 QMenu::item {{ padding: 7px 26px; border-radius: 4px; }}
 QMenu::item:selected {{ background: #3a3a3a; }}
+QMenu::indicator {{ width: 14px; height: 14px; }}
 QMenu::item:disabled {{ color: #858585; }}
 QMenu::separator {{ height: 1px; background: #434343; margin: 4px 8px; }}
 QMessageBox, QToolTip {{ background: #262626; }}

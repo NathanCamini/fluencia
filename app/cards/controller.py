@@ -1,7 +1,10 @@
 import logging
 import re
+import sqlite3
+import tempfile
 import threading
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, QStandardPaths, Qt, Signal
@@ -9,9 +12,14 @@ from PySide6.QtCore import QObject, QSettings, QStandardPaths, Qt, Signal
 from ..ai import AI
 from ..db import Database
 from ..llm import Correction, describe_error
-from .anki_connect import AnkiConnectError, Result, send
+from . import media
+from .anki_connect import AnkiConnectError, Result, deck_names, fetch, send
 from .export import write_apkg, write_csv
+from .importer import Cancelled, ImportOptions, connect, count_known, run
+from .package import ImportFailed, Package, read_package
+from .player import Player
 from .store import CardStore
+from .textfile import read_text
 
 log = logging.getLogger(__name__)
 
@@ -37,20 +45,31 @@ class CardsController(QObject):
     export_status = Signal(str)
     exported = Signal(str, object)  # mensagem, arquivo gerado ou None
 
+    import_progress = Signal(str, int, int)  # etapa, feito, total
+    import_ready = Signal(str, object, str)  # tarefa, resultado, erro
+
     _exported = Signal(str, object, object)
+    _import_done = Signal(int, str, object, str)
     _done = Signal(int, object, str)
 
     def __init__(self, ai: AI, db: Database, settings: QSettings):
         super().__init__()
         self._ai, self._settings = ai, settings
-        self.store = CardStore(db)
+        self._path = db.path
+        self.store = CardStore(db.connection)
+        self.player = Player()
         self.exporting = False
+        self.importing = False
+        self._import = 0  # número da tarefa atual; as anteriores foram canceladas
+        self._folder: tempfile.TemporaryDirectory | None = None
+        self._media_lock = threading.Lock()  # importar e limpar a pasta de mídia não se misturam
         self._last = 0
         self._queue: deque[tuple[int, str, str, str]] = deque()
         self._running: int | None = None
         queued = Qt.ConnectionType.QueuedConnection
         self._done.connect(self._on_done, queued)
         self._exported.connect(self._on_exported, queued)
+        self._import_done.connect(self._on_import_done, queued)
         ai.prepared.connect(lambda _: self._pump())
 
     # ---------- IA ----------
@@ -89,6 +108,15 @@ class CardsController(QObject):
     @speech_content.setter
     def speech_content(self, value: int) -> None:
         self._settings.setValue("speech_cards", value)
+
+    @property
+    def autoplay(self) -> bool:
+        """Tocar os áudios assim que cada lado do cartão aparece."""
+        return self._settings.value("card_autoplay", True, bool)
+
+    @autoplay.setter
+    def autoplay(self, value: bool) -> None:
+        self._settings.setValue("card_autoplay", value)
 
     def _ask(self, kind: str, text: str, language: str) -> int:
         self._last += 1
@@ -138,16 +166,16 @@ class CardsController(QObject):
         """target: "apkg", "csv" ou "anki". Sem baralho, exporta todos."""
         if self.exporting:
             return
-        rows = self.store.export_rows(deck_id)
-        if not rows["notes"]:
-            self.exported.emit("Não há cartões para exportar.", None)
-            return
         self.exporting = True
         name = self.store.deck(deck_id)["name"] if deck_id is not None else "Todos os baralhos"
         self.export_status.emit("Exportando…")
 
         def work():
             try:
+                rows = self._read_for_export(deck_id)
+                if not rows["notes"]:
+                    self._exported.emit("Não há cartões para exportar.", None, None)
+                    return
                 if target == "anki":
                     result = send(rows, self.export_status.emit)
                     self._exported.emit(_describe(result), None, result.links)
@@ -165,11 +193,137 @@ class CardsController(QObject):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _read_for_export(self, deck_id: int | None) -> dict:
+        """Leitura por outra conexão, para não prender a janela em baralhos grandes."""
+        connection = connect(self._path)
+        connection.row_factory = sqlite3.Row
+        try:
+            return CardStore(connection).export_rows(deck_id)
+        finally:
+            connection.close()
+
     def _on_exported(self, message: str, path: Path | None, links: dict | None) -> None:
         self.exporting = False
         if links:
             self.store.link_to_anki(links)
         self.exported.emit(message, path)
+
+
+    # ---------- importação ----------
+
+    def open_file(self, path: Path) -> None:
+        """Lê um arquivo para mostrar o resumo: Package ou TextFile, com quantas notas já existem."""
+
+        def work(check: Callable[[], None]):
+            self.import_progress.emit("Lendo o arquivo…", 0, 0)
+            if path.suffix.lower() in (".apkg", ".colpkg"):
+                package = read_package(path, self._workdir, check)
+                return package, count_known(package, self._path)
+            return read_text(path), 0
+
+        self._start_import("open", work)
+
+    def list_anki_decks(self) -> None:
+        self._start_import("decks", lambda _check: deck_names())
+
+    def open_anki(self, decks: list[str]) -> None:
+        """Traz baralhos do Anki aberto."""
+
+        def work(check: Callable[[], None]):
+            def progress(message: str, done: int, total: int) -> None:
+                check()
+                self.import_progress.emit(message, done, total)
+
+            result = Package(from_anki=True, has_progress=False)
+            for path in fetch(decks, self._workdir, progress):
+                package = read_package(path, self._workdir, check)
+                result.add(package)
+                result.has_progress |= package.has_progress
+            return result, count_known(result, self._path)
+
+        self._start_import("open", work)
+
+    def import_package(self, package: Package | Callable[[], Package], options: ImportOptions) -> None:
+        """Grava no app. Um arquivo de texto só vira pacote aqui, já fora da thread principal."""
+
+        def work(check: Callable[[], None]):
+            content = package() if callable(package) else package
+            with self._media_lock:
+                return run(content, options, self._path, self.import_progress.emit, check)
+
+        self._start_import("run", work)
+
+    def cancel_import(self) -> None:
+        self._import += 1
+        self.importing = False
+
+    def finish_import(self) -> None:
+        """Fecha a importação e apaga os arquivos temporários."""
+        self.cancel_import()
+        if self._folder is not None:
+            self._folder.cleanup()
+            self._folder = None
+
+    @property
+    def _workdir(self) -> Path:
+        if self._folder is None:
+            self._folder = tempfile.TemporaryDirectory(prefix="fluencia-", ignore_cleanup_errors=True)
+        return Path(self._folder.name)
+
+    def _start_import(self, kind: str, work: Callable) -> None:
+        self._import += 1
+        self.importing = True
+        task = self._import
+        folder = self._workdir  # criada aqui para que a thread só leia
+
+        def check() -> None:
+            if task != self._import:
+                raise Cancelled
+
+        def run_task() -> None:
+            try:
+                self._import_done.emit(task, kind, work(check), "")
+            except Cancelled:
+                pass
+            except (ImportFailed, AnkiConnectError) as exc:
+                self._import_done.emit(task, kind, None, str(exc))
+            except OSError as exc:
+                if folder.exists():
+                    message = f"Não foi possível ler ou gravar um arquivo: {exc.strerror}."
+                    self._import_done.emit(task, kind, None, message)
+            except Exception:
+                log.exception("Falha ao importar")
+                self._import_done.emit(task, kind, None, "Falha ao importar. Os detalhes estão no log.")
+
+        threading.Thread(target=run_task, daemon=True).start()
+
+    def _on_import_done(self, task: int, kind: str, result, error: str) -> None:
+        if kind == "run":
+            self.store.refresh()
+            self.changed.emit()
+        if task == self._import:
+            self.importing = False
+            self.import_ready.emit(kind, result, error)
+
+    def clean_media(self) -> None:
+        """Depois de excluir notas, apaga os arquivos que nenhuma outra usa."""
+
+        def work() -> None:
+            with self._media_lock:
+                connection = connect(self._path)
+                connection.row_factory = sqlite3.Row
+                try:
+                    connection.execute(
+                        "DELETE FROM notetypes WHERE id NOT IN"
+                        " (SELECT notetype_id FROM notes WHERE notetype_id IS NOT NULL)"
+                    )
+                    media.remove_unused(CardStore(connection).used_media())
+                except (sqlite3.Error, OSError) as exc:
+                    log.warning("Limpeza da mídia: %s", exc)
+                finally:
+                    connection.close()
+
+        threading.Thread(target=work, daemon=True).start()
 
 
 def _destination(name: str, suffix: str) -> Path:

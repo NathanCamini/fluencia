@@ -62,6 +62,11 @@ CREATE TABLE IF NOT EXISTS notes (
     modified_at INTEGER NOT NULL,
     anki_id     INTEGER
 );
+CREATE TABLE IF NOT EXISTS notetypes (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cards (
     id           INTEGER PRIMARY KEY,
     note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
@@ -97,6 +102,8 @@ CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id);
 # Colunas criadas depois da primeira versão de cada tabela
 COLUMNS_ADDED = (
     ("sentences", "draft INTEGER NOT NULL DEFAULT 0"),  # tradução provisória, do modelo rápido
+    ("notes", "notetype_id INTEGER REFERENCES notetypes(id)"),  # só nas notas importadas
+    ("notes", "fields TEXT NOT NULL DEFAULT ''"),  # campos em HTML, como lista JSON
     ("books", "model TEXT NOT NULL DEFAULT ''"),  # IA que traduziu o livro inteiro
 )
 
@@ -109,7 +116,8 @@ class Database:
     """Usado somente pela thread principal."""
 
     def __init__(self, path: Path):
-        self._db = sqlite3.connect(path, isolation_level=None)
+        self._path = path
+        self._db = sqlite3.connect(path, isolation_level=None, timeout=30)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -124,6 +132,10 @@ class Database:
     @property
     def connection(self) -> sqlite3.Connection:
         return self._db
+
+    @property
+    def path(self) -> Path:
+        return self._path
 
     def create_session(self, topic: str, code: str, name: str) -> int:
         return self._db.execute(

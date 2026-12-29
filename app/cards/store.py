@@ -6,11 +6,13 @@ import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
-from ..db import Database
 from .markup import plain
+from .media import used_names
+from .notetypes import BUILTIN, IMPORTED, content, summary
+from .render import Faces, card_numbers, faces
 from .srs import LEARN_AHEAD, Kind, Options, Outcome, Rating, Schedule, Scheduler, day_start, study_day
 
-KINDS = {"basic": 1, "reversed": 2}  # tipo de nota e quantos cartões gera
+KINDS = {"basic": 1, "reversed": 2}  # notas criadas no app e quantos cartões geram
 
 STATES = {
     "new": "c.kind = 0",
@@ -59,11 +61,12 @@ def _schedule(row: sqlite3.Row) -> Schedule:
 
 
 class CardStore:
-    """Baralhos, notas, cartões e revisões. Usado somente pela thread principal."""
+    """Baralhos, notas, cartões e revisões, usados na thread que abriu a conexão."""
 
-    def __init__(self, database: Database):
-        self._db = database.connection
+    def __init__(self, connection: sqlite3.Connection):
+        self._db = connection
         self._undo: list[tuple[sqlite3.Row, int | None, str | None]] = []
+        self._notetypes: dict[int, dict] | None = None
 
     # ---------- baralhos ----------
 
@@ -138,22 +141,22 @@ class CardStore:
                 "INSERT INTO notes (id, guid, kind, front, back, tags, modified_at) VALUES (?,?,?,?,?,?,?)",
                 (note_id, secrets.token_urlsafe(8), kind, front.strip(), back.strip(), " ".join(tags), now),
             )
-            self._make_cards(note_id, deck_id, kind)
+            self._make_cards(note_id, deck_id, range(KINDS[kind]))
+            self._db.execute("DELETE FROM cards WHERE note_id=? AND side>=?", (note_id, KINDS[kind]))
         return note_id
 
-    def _make_cards(self, note_id: int, deck_id: int, kind: str) -> None:
-        """Cria os lados que faltam e apaga os que o tipo de nota não usa mais."""
+    def _make_cards(self, note_id: int, deck_id: int, needed: Iterable[int]) -> None:
+        """Cria os lados que faltam."""
         sides = {
             row["side"] for row in self._db.execute("SELECT side FROM cards WHERE note_id=?", (note_id,))
         }
         position = self._db.execute("SELECT COALESCE(MAX(due), 0) + 1 FROM cards WHERE kind=0").fetchone()[0]
-        for side in range(KINDS[kind]):
+        for side in needed:
             if side not in sides:
                 self._db.execute(
                     "INSERT INTO cards (id, note_id, side, deck_id, due) VALUES (?,?,?,?,?)",
                     (self._new_id("cards"), note_id, side, deck_id, position),
                 )
-        self._db.execute("DELETE FROM cards WHERE note_id=? AND side>=?", (note_id, KINDS[kind]))
 
     def update_note(self, note_id: int, front: str, back: str, tags: Iterable[str], kind: str) -> None:
         with self._db:
@@ -162,8 +165,54 @@ class CardStore:
                 "UPDATE notes SET front=?, back=?, tags=?, kind=?, modified_at=? WHERE id=?",
                 (front.strip(), back.strip(), " ".join(tags), kind, int(time.time()), note_id),
             )
-            deck_id = self._db.execute("SELECT deck_id FROM cards WHERE note_id=?", (note_id,)).fetchone()[0]
-            self._make_cards(note_id, deck_id, kind)
+            self._make_cards(note_id, self._deck_of(note_id), range(KINDS[kind]))
+            self._db.execute("DELETE FROM cards WHERE note_id=? AND side>=?", (note_id, KINDS[kind]))
+
+    def update_fields(self, note_id: int, fields: list[str], tags: Iterable[str]) -> None:
+        """Grava uma nota importada. Como no Anki, cria os cartões novos e mantém os que já existem."""
+        tags = " ".join(tags)
+        notetype, _ = content(self.note(note_id), self.notetypes)
+        with self._db:
+            self._db.execute("BEGIN")
+            self._db.execute(
+                "UPDATE notes SET fields=?, front=?, back=?, tags=?, modified_at=? WHERE id=?",
+                (json.dumps(fields, ensure_ascii=False), *summary(fields), tags, int(time.time()), note_id),
+            )
+            self._make_cards(note_id, self._deck_of(note_id), card_numbers(notetype, fields, tags))
+
+    def card_count(self, note_id: int) -> int:
+        return self._db.execute("SELECT COUNT(*) FROM cards WHERE note_id=?", (note_id,)).fetchone()[0]
+
+    def _deck_of(self, note_id: int) -> int:
+        return self._db.execute("SELECT deck_id FROM cards WHERE note_id=?", (note_id,)).fetchone()[0]
+
+    @property
+    def notetypes(self) -> dict[int, dict]:
+        """Tipos de nota do app e os importados."""
+        if self._notetypes is None:
+            rows = self._db.execute("SELECT id, data FROM notetypes")
+            builtin = {notetype["id"]: notetype for notetype in BUILTIN.values()}
+            self._notetypes = builtin | {row["id"]: json.loads(row["data"]) for row in rows}
+        return self._notetypes
+
+    def refresh(self) -> None:
+        """Depois de uma importação, que grava por outra conexão."""
+        self._notetypes = None
+        self._undo.clear()
+
+    def content(self, note_id: int) -> tuple[dict, list[str]]:
+        """Tipo de nota e campos em HTML."""
+        return content(self.note(note_id), self.notetypes)
+
+    def faces(self, card: sqlite3.Row) -> Faces:
+        """Frente e verso montados pelo modelo do cartão."""
+        notetype, fields = self.content(card["note_id"])
+        return faces(notetype, fields, card["side"], card["deck"], card["tags"])
+
+    def used_media(self) -> set[str]:
+        rows = self._db.execute("SELECT fields FROM notes WHERE kind=?", (IMPORTED,))
+        fields = (value for row in rows for value in json.loads(row["fields"]))
+        return used_names(self.notetypes.values(), fields)
 
     def note(self, note_id: int) -> sqlite3.Row | None:
         return self._db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
@@ -184,7 +233,9 @@ class CardStore:
     def delete_notes(self, card_ids: list[int]) -> int:
         """Apaga as notas dos cartões, com todos os lados. Retorna quantas eram."""
         notes = {self.card(card_id)["note_id"] for card_id in card_ids}
-        self._db.executemany("DELETE FROM notes WHERE id=?", [(n,) for n in notes])
+        with self._db:
+            self._db.execute("BEGIN")
+            self._db.executemany("DELETE FROM notes WHERE id=?", [(n,) for n in notes])
         self._undo.clear()
         return len(notes)
 
@@ -405,7 +456,8 @@ class CardStore:
     def studied_today(self) -> tuple[int, int]:
         """Respostas e segundos de estudo de hoje."""
         row = self._db.execute(
-            "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0) FROM reviews WHERE day=?", (study_day(time.time()),)
+            "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0) FROM reviews WHERE day=? AND rating>0",
+            (study_day(time.time()),),
         ).fetchone()
         return row[0], row[1] // 1000
 
@@ -425,7 +477,7 @@ class CardStore:
             f" WHERE c.deck_id IN ({marks}) ORDER BY r.id",
         }
         rows = {name: [dict(r) for r in self._db.execute(sql)] for name, sql in queries.items()}
-        return {"decks": decks, **rows}
+        return {"decks": decks, "notetypes": self.notetypes, **rows}
 
     def link_to_anki(self, links: dict[int, int]) -> None:
         """Guarda o número que cada nota recebeu no Anki, para atualizar em vez de repetir."""
@@ -455,4 +507,6 @@ def describe_state(card: sqlite3.Row, now: float | None = None) -> str:
 
 
 def title(card: sqlite3.Row) -> str:
+    if card["note_kind"] == IMPORTED:
+        return card["front"] or card["back"] or "(vazio)"
     return plain(card["back"] if card["side"] else card["front"]) or "(vazio)"

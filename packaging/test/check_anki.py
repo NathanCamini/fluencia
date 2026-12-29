@@ -42,4 +42,12 @@ path = str(folder / "cartoes.csv")
 text.import_csv(ImportCsvRequest(path=path, metadata=text.get_csv_metadata(path=path, delimiter=None)))
 show("csv", text)
 assert text.note_count() == 3
+
+again = collection()
+again.import_anki_package(ImportAnkiPackageRequest(package_path=str(folder / "importado.apkg"), options=options))
+print("de volta:", again.note_count(), "notas,", again.card_count(), "cartões,", again.db.scalar("select count() from revlog"))
+assert (again.note_count(), again.card_count(), again.db.scalar("select count() from revlog")) == (7, 8, 1)
+names = {model.name for model in again.models.all_names_and_ids()}
+files = {path.name for path in Path(again.media.dir()).iterdir()}
+assert "Vocabulário com áudio" in names and {"céu azul.png", "sun.mp3", "sun.opus"} <= files, (names, files)
 print("OK")

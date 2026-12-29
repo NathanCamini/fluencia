@@ -11,6 +11,15 @@ def to_html(text: str) -> str:
     return result.replace("\n", "<br>")
 
 
+def from_html(field: str) -> str | None:
+    """Volta para a marcação simples, ou None se houver HTML que ela não representa."""
+    if "[sound:" in field or "{{" in field:
+        return None
+    text = re.sub(r"</?b>", "**", re.sub(r"</?s>", "~~", field))
+    text = html.unescape(text.replace("<br>", "\n"))
+    return text if to_html(text) == field else None
+
+
 def plain(text: str) -> str:
     """Uma linha, sem marcação, para listas e buscas."""
     return " ".join(re.sub(r"\*\*|~~", "", text).split())

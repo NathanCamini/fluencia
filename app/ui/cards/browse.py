@@ -11,10 +11,12 @@ from PySide6.QtWidgets import (
 )
 
 from ...cards.controller import CardsController
+from ...cards.notetypes import IMPORTED
 from ...cards.store import describe_state, split_tags, title
 from ..theme import SOFT
-from ..widgets import ActionButton, ElidedLabel, ItemDelegate, label, separator
-from .fields import CardFields, TextDialog, deck_menu, open_menu
+from ..widgets import ActionButton, ElidedLabel, ItemDelegate, TabButton, label, separator
+from .fields import NoteEditor, TextDialog, deck_menu, open_menu
+from .view import CardView
 
 FILTERS = (
     ("Novos", "is:new"),
@@ -73,7 +75,23 @@ class BrowseView(QWidget):
         left.setContentsMargins(10, 10, 10, 10)
         left.addWidget(self.list)
 
-        self.fields = CardFields(cards)
+        self.fields = NoteEditor(cards)
+        self.view = CardView(cards)
+        self._previewing: dict[bool, bool] = {True: True, False: False}  # por tipo: importado começa em Ver
+        self._see, self._edit = TabButton("Ver", ""), TabButton("Editar", "")
+        self._see.clicked.connect(lambda: self._set_preview(True))
+        self._edit.clicked.connect(lambda: self._set_preview(False))
+        self._listen = ActionButton("Ouvir", "Ctrl R")
+        self._listen.clicked.connect(self.view.play_all)
+        modes = QHBoxLayout()
+        modes.setContentsMargins(0, 0, 0, 0)
+        modes.setSpacing(4)
+        modes.addWidget(self._see)
+        modes.addWidget(self._edit)
+        modes.addStretch(1)
+        modes.addWidget(self._listen)
+        self._modes = QWidget()
+        self._modes.setLayout(modes)
         self._saving = QTimer(self, singleShot=True, interval=500)
         self._saving.timeout.connect(self.save)
         self.fields.edited.connect(self._on_edited)
@@ -81,9 +99,12 @@ class BrowseView(QWidget):
         self._message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._right = QStackedWidget()
         self._right.addWidget(self.fields)
+        self._right.addWidget(self.view)
         self._right.addWidget(self._message)
         right = QVBoxLayout()
-        right.setContentsMargins(20, 14, 14, 12)
+        right.setContentsMargins(20, 10, 14, 12)
+        right.setSpacing(8)
+        right.addWidget(self._modes)
         right.addWidget(self._right)
         middle = QHBoxLayout()
         middle.setSpacing(0)
@@ -149,6 +170,8 @@ class BrowseView(QWidget):
         item.setText(title(card))
         item.setData(Qt.ItemDataRole.UserRole, card["id"])
         parts = [card["deck"].rsplit("::", 1)[-1], describe_state(card), card["tags"].replace(" ", ", ")]
+        if card["side"]:
+            parts.insert(1, f"cartão {card['side'] + 1}")
         item.setData(ItemDelegate.SUBTITLE, "  ·  ".join(filter(None, parts)))
 
     def selected(self) -> list[int]:
@@ -159,13 +182,14 @@ class BrowseView(QWidget):
         ids = self.selected()
         card = self._store.card(ids[0]) if len(ids) == 1 else None
         self._note_id = card["note_id"] if card else None
+        self._modes.setVisible(card is not None)
         if card:
-            self.fields.load(self._store.note(card["note_id"]), card["deck"])
+            self.fields.load(card["note_id"], card["deck"])
         elif ids:
             self._message.setText(f"{len(ids)} cartões selecionados")
         else:
             self._message.setText("Nenhum cartão encontrado." if self.search.text().strip() else "Nenhum cartão ainda.")
-        self._right.setCurrentWidget(self.fields if card else self._message)
+        self._show_card(card)
         for button in (self._delete, self._more, self._suspend):
             button.setEnabled(bool(ids))
         suspended = bool(ids) and all(self._store.card(i)["suspended"] for i in ids[:200])
@@ -175,6 +199,27 @@ class BrowseView(QWidget):
         total = self.list.count()
         count = f"{total} {'cartão' if total == 1 else 'cartões'}"
         self._status.show_text(f"{len(ids)} de {count}" if len(ids) > 1 else count, SOFT)
+
+    def _show_card(self, card) -> None:
+        self._cards.player.stop()
+        preview = card is not None and self._previewing[card["note_kind"] == IMPORTED]
+        self._see.setChecked(preview)
+        self._edit.setChecked(not preview)
+        if preview:
+            self.view.show_card(card, answer=True)
+        self._listen.setVisible(preview and self.view.has_sound)
+        self._right.setCurrentWidget(self._message if card is None else self.view if preview else self.fields)
+
+    def _set_preview(self, preview: bool) -> None:
+        self.save()
+        ids = self.selected()
+        if len(ids) == 1 and (card := self._store.card(ids[0])):
+            self._previewing[card["note_kind"] == IMPORTED] = preview
+            self._show_card(card)
+
+    def listen(self) -> None:
+        if self._listen.isVisible():
+            self.view.play_all()
 
     def _open_filters(self) -> None:
         def add(term: str) -> None:
@@ -208,15 +253,10 @@ class BrowseView(QWidget):
             return
         self._dirty = False
         self._saving.stop()
-        note_id, fields = self._note_id, self.fields
-        if note_id is None or not fields.front.toPlainText().strip():
+        note_id = self._note_id
+        if note_id is None or not self.fields.valid:
             return
-        kind_before = self._store.note(note_id)["kind"]
-        self._store.update_note(
-            note_id, fields.front.toPlainText(), fields.back.toPlainText(), fields.tag_list, fields.kind
-        )
-        self._store.move_note(note_id, self._store.deck_named(fields.deck.name))
-        if kind_before != fields.kind:
+        if self.fields.save():
             QTimer.singleShot(0, self.reload)  # apareceu ou sumiu um cartão
             return
         for row in range(self.list.count()):
@@ -272,4 +312,5 @@ class BrowseView(QWidget):
         self._dirty = False
         self._note_id = None
         self._store.delete_notes(ids)
+        self._cards.clean_media()
         self.reload()

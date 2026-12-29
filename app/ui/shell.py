@@ -37,6 +37,8 @@ class Shell(QObject):
         self.reading = ReadingPage(reading, cards)
         self.history = HistoryPage(controller, cards)
         self.cards = CardsPage(cards)
+        self.cards.study.silent = lambda: controller.state in RUNNING
+        self._importing = lambda: cards.importing
         pages = [self.talk, self.reading, self.history, self.cards]
         self.main = MainWindow(settings, self.on_top, pages)
         self.main.leaving = self._may_open
@@ -161,7 +163,7 @@ class Shell(QObject):
         self._show_update()
         if self._controller.state is not State.IDLE:
             return
-        if self._controller.reviewing or self.history.editing or self.reading.importing:
+        if self._controller.reviewing or self.history.editing or self.reading.importing or self._importing():
             self._warn("Termine o que está em andamento para atualizar.")
             return
         try:

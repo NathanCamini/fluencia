@@ -32,6 +32,15 @@ analysis = Analysis(
     hiddenimports=hidden,
     excludes=["tkinter", "pytest", "torch", "tensorflow", "transformers"],
 )
+# O motor de páginas traz os textos de todos os idiomas e as ferramentas de desenvolvedor, que o app não usa.
+unused = ("qtwebengine_devtools_resources", "/translations/", "/qml/")
+languages = ("qtwebengine_locales/pt-BR.pak", "qtwebengine_locales/en-US.pak")
+analysis.datas = [
+    entry
+    for entry in analysis.datas
+    if not any(part in entry[0].replace("\\", "/") for part in unused)
+    or entry[0].replace("\\", "/").endswith(languages)
+]
 # Metadados que o Windows mostra em Propriedades e no Gerenciador de Tarefas
 sys.path.insert(0, str(root))
 from app.version import VERSION  # noqa: E402

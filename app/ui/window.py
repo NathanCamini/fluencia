@@ -123,6 +123,7 @@ class Panel(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        MOVER.watch(self)
         self.setFocus()  # nenhum botão começa selecionado
 
     def closeEvent(self, event) -> None:
@@ -131,17 +132,33 @@ class Panel(QWidget):
 
 
 class WindowMover(QObject):
-    """Arrastar a partir de qualquer ponto move a janela; clicar sem arrastar segue normal."""
+    """Arrastar a partir de qualquer ponto move a janela; clicar sem arrastar segue normal.
 
-    def __init__(self, app: QApplication):
-        super().__init__(app)
+    Observa só os elementos das janelas do app. Um filtro no QApplication inteiro receberia também os objetos
+    internos do motor de páginas, que o Python não consegue representar, e derrubaria o app.
+    """
+
+    def __init__(self):
+        super().__init__()
         self._target: QWidget | None = None
         self._origin = QPoint()
         self._stamp = -1
-        app.installEventFilter(self)
+
+    def watch(self, widget: QWidget) -> None:
+        if widget.inherits("QWebEngineView"):
+            return
+        widget.installEventFilter(self)
+        for child in widget.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if not child.isWindow():
+                self.watch(child)
 
     def eventFilter(self, watched, event) -> bool:
         kind = event.type()
+        if kind == QEvent.Type.ChildPolished:  # criado depois que a janela já estava aberta
+            child = event.child()
+            if isinstance(child, QWidget) and not child.isWindow():
+                self.watch(child)
+            return False
         if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
             return self._press(watched, event)
         if kind == QEvent.Type.MouseButtonRelease:
@@ -190,6 +207,9 @@ class WindowMover(QObject):
         return True  # sem isto, o arraste selecionaria texto ou itens
 
 
+MOVER = WindowMover()
+
+
 class Dialog(QDialog):
     """Janela de diálogo no visual do app."""
 
@@ -202,6 +222,10 @@ class Dialog(QDialog):
         self.body.setContentsMargins(22, 20, 14, 12)
         self.body.addWidget(label(title, "title"))
         self.body.addSpacing(8)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        MOVER.watch(self)
 
 
 class ConfirmDialog(Dialog):

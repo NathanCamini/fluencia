@@ -1,4 +1,4 @@
-PySide6-Essentials>=6.8,<7
+PySide6-WebEngine>=6.12,<7
 faster-whisper>=1.2,<2
 pysilero-vad>=3.4,<4
 sounddevice>=0.5,<1
@@ -7,3 +7,4 @@ pypdfium2>=5.16,<6
 pydantic>=2.9,<3
 python-dotenv>=1.0,<2
 anthropic>=2.25,<3
+zstandard>=0.23,<1
