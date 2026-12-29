@@ -1,0 +1,21 @@
+name: Modelo
+on:
+  push:
+    branches: ["eval/**"]
+jobs:
+  eval:
+    strategy:
+      fail-fast: false
+      matrix: {model: ["gemma4:26b-a4b-it-qat","gemma4:12b-it-qat","translategemma:12b","gemma4:e4b-it-qat"]}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q pydantic python-dotenv && sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h / /mnt | cat; free -g
+      - run: |
+          sudo fallocate -l 12G /mnt/sw 2>/dev/null || sudo fallocate -l 12G /sw; F=$(ls /mnt/sw /sw 2>/dev/null | head -1); sudo chmod 600 $F; sudo mkswap $F >/dev/null; sudo swapon $F; free -g
+          curl -fsSL https://ollama.com/install.sh | sh >/dev/null 2>&1; (ollama list >/dev/null 2>&1 || (nohup ollama serve >/tmp/o.log 2>&1 &)); sleep 6
+          ollama pull "${{ matrix.model }}" >/dev/null 2>/tmp/pull.log || tail -c 300 /tmp/pull.log; ollama list
+      - run: python tmp_eval/eval3.py "${{ matrix.model }}"
