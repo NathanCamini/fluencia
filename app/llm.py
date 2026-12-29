@@ -152,11 +152,11 @@ class LLM:
     def correct(self, text: str, language: str) -> Correction:
         """Versão corrigida e natural de um trecho falado, com explicação e tradução."""
         system = prompts.CORRECT_SYSTEM.format(language=language, native=self._native)
-        user = prompts.CARD_USER.format(text=text)
+        user = prompts.CORRECT_USER.format(text=text, language=language, native=self._native)
         return self._teacher.json(system, user, Correction, temperature=0.2, max_tokens=500 + 2 * len(text))
 
     def explain(self, text: str, language: str) -> Explanation:
         """Verso de um cartão: tradução e o que vale lembrar."""
         system = prompts.EXPLAIN_SYSTEM.format(language=language, native=self._native)
-        user = prompts.CARD_USER.format(text=text)
+        user = prompts.EXPLAIN_USER.format(text=text)
         return self._teacher.json(system, user, Explanation, temperature=0.2, max_tokens=400 + len(text))
