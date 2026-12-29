@@ -208,6 +208,15 @@ class ReadingController(QObject):
         return self._text(self.unit)
 
     @property
+    def spans(self) -> list[tuple[int, int]]:
+        """Início e fim de cada frase dentro do texto aberto."""
+        spans, start, space = [], 0, len(joiner(self.book["language_code"]))
+        for sentence in self.unit:
+            spans.append((start, start + len(sentence.text)))
+            start += len(sentence.text) + space
+        return spans
+
+    @property
     def translation(self) -> str:
         """Tradução da unidade, ou vazio enquanto faltar alguma frase."""
         parts = [s.translation for s in self.unit]

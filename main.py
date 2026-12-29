@@ -13,6 +13,7 @@ from PySide6.QtCore import QLockFile, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app.ai import AI  # noqa: E402
+from app.cards.controller import CardsController  # noqa: E402
 from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
@@ -57,9 +58,10 @@ def main() -> int:
     ai = AI(cfg)
     controller = Controller(ai, db)
     reading = ReadingController(ai, db)
+    cards = CardsController(ai, db, settings)
     testing = "--self-test" in sys.argv
     updater = Updater(os.environ.get("FLUENCIA_TEST_UPDATE_API", RELEASE_API) if testing else RELEASE_API)
-    shell = Shell(controller, reading, settings, updater, lambda message: tray.warn(message))
+    shell = Shell(controller, reading, cards, settings, updater, lambda message: tray.warn(message))
     tray = Tray(controller, shell, cfg.hotkey, updater)
     WindowMover(app)  # pertence ao app, que o mantém ativo
     hotkey = GlobalHotkey()

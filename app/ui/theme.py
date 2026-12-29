@@ -20,6 +20,7 @@ KIND_COLOR = {
     "fixed_expression": "#e3b341",
     "grammar": "#f472b6",
 }
+NEW, LEARNING, REVIEW = "#6ea4ff", "#ff8a80", "#6fcf97"  # contadores dos baralhos
 KIND_LABEL = {
     "phrasal_verb": "phrasal verb",
     "idiom": "expressão idiomática",
@@ -45,6 +46,14 @@ STYLE = f"""
 #card {{ background: rgba(255, 255, 255, 14); border-radius: 8px; padding: 12px 14px; font-size: 14px; }}
 #translation {{ color: {SOFT}; font-size: 17px; }}
 #hint {{ color: {MUTED}; }}
+#title {{ font-size: 16px; font-weight: 600; }}
+#face {{ font-size: 22px; }}
+QPlainTextEdit, #field {{
+    background: rgba(255, 255, 255, 14); border: 1px solid rgba(255, 255, 255, 20); border-radius: 8px;
+    padding: 7px 10px; font-size: 14px; selection-background-color: #2b5f7a;
+}}
+QPlainTextEdit:focus, #field:focus {{ border: 1px solid {ACCENT}; }}
+QListWidget::indicator {{ width: 0; }}
 QScrollArea, #stage {{ background: transparent; border: 0; }}
 QSlider::groove:horizontal {{ height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 34); }}
 QSlider::sub-page:horizontal {{ height: 4px; border-radius: 2px; background: {ACCENT}; }}

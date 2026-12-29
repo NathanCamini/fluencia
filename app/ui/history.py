@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..cards.controller import CardsController
 from ..controller import Controller
+from .cards.create import SpeechDialog
 from .theme import ACCENT, MUTED, SOFT
 from .widgets import ActionButton, ElidedLabel, ItemDelegate, friendly_date, separator
 from .window import Page
@@ -63,9 +65,9 @@ class HistoryPage(Page):
     SIZE = QSize(940, 580)
     MINIMUM = QSize(760, 460)
 
-    def __init__(self, controller: Controller):
+    def __init__(self, controller: Controller, cards: CardsController):
         super().__init__()
-        self._controller = controller
+        self._controller, self._cards = controller, cards
         self._drafts: dict[int, str] = {}  # avaliações em andamento
         self._errors: dict[int, str] = {}
         self._showing_transcript = False
@@ -107,6 +109,9 @@ class HistoryPage(Page):
         self._edit.clicked.connect(self._start_editing)
         self._copy = ActionButton("Copiar")
         self._copy.clicked.connect(self._copy_text)
+        self._make_cards = ActionButton("Criar cartões")
+        self._make_cards.setToolTip("Leva um trecho, a sessão inteira ou as correções para um baralho")
+        self._make_cards.clicked.connect(self.create_cards)
         self._request = ActionButton("Copiar pedido")
         self._request.setToolTip("Copia o pedido de avaliação para colar em um chat de IA")
         self._request.clicked.connect(self._copy_request)
@@ -124,7 +129,9 @@ class HistoryPage(Page):
         footer.setContentsMargins(22, 8, 10, 8)
         footer.setSpacing(4)
         footer.addWidget(self._status, 1)
-        self._reading = (self._view, self._edit, self._copy, self._request, self._delete, self._review)
+        self._reading = (
+            self._view, self._edit, self._copy, self._request, self._delete, self._make_cards, self._review,
+        )  # fmt: skip
         self._writing = (self._cancel, self._save)
         for button in (*self._reading, *self._writing):
             footer.addWidget(button)
@@ -204,7 +211,7 @@ class HistoryPage(Page):
         self._edit.setVisible(self._showing_transcript)
         self._request.setVisible(not self._showing_transcript)
         self._edit.setEnabled(row is not None and not busy)
-        for button in (self._view, self._copy, self._request):
+        for button in (self._view, self._copy, self._request, self._make_cards):
             button.setEnabled(row is not None)
         self._copy.set_action("Copiar")
         self._request.set_action("Copiar pedido")
@@ -251,6 +258,18 @@ class HistoryPage(Page):
     def _copy_text(self) -> None:
         QApplication.clipboard().setText(self._detail.toPlainText())
         self._copy.set_action("Copiado")
+
+    def create_cards(self) -> None:
+        session_id = self._current_id()
+        if session_id is None:
+            return
+        db = self._controller.db
+        row = db.session(session_id)
+        message = SpeechDialog.ask(
+            self.window(), self._cards, row["language_name"], db.transcript(session_id), row["feedback"] or ""
+        )
+        if message:
+            self._status.show_text(message)
 
     def _copy_request(self) -> None:
         session_id = self._current_id()

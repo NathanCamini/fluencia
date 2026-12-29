@@ -18,6 +18,7 @@ def plain(text: str) -> str:
 
 def corrections(feedback: str) -> list[tuple[str, str]]:
     """Pares (fala original, correção com explicação) extraídos de uma avaliação."""
+    feedback = re.sub(r"^(#.*)$", r"\n\1\n", feedback, flags=re.MULTILINE)  # título é sempre um bloco
     blocks = [block.strip() for block in re.split(r"\n\s*\n", feedback)]
     pairs = []
     for i, block in enumerate(blocks):

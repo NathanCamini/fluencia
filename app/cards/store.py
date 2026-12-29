@@ -240,6 +240,9 @@ class CardStore:
     def move(self, card_ids: list[int], deck_id: int) -> None:
         self._db.executemany("UPDATE cards SET deck_id=? WHERE id=?", [(deck_id, c) for c in card_ids])
 
+    def move_note(self, note_id: int, deck_id: int) -> None:
+        self._db.execute("UPDATE cards SET deck_id=? WHERE note_id=?", (deck_id, note_id))
+
     def reset(self, card_ids: list[int]) -> None:
         """Volta os cartões ao estado de novos, no fim da fila."""
         position = self._db.execute("SELECT COALESCE(MAX(due), 0) + 1 FROM cards WHERE kind=0").fetchone()[0]

@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit,
+    QPlainTextEdit,
     QStackedWidget,
     QTextBrowser,
     QVBoxLayout,
@@ -153,14 +155,19 @@ class WindowMover(QObject):
             return False  # o mesmo clique, repassado ao elemento de fora
         self._stamp, self._target = event.timestamp(), None
         window = watched.window()
-        if not isinstance(window, Panel):
+        if not isinstance(window, (Panel, Dialog)):
             return False
         position = event.globalPosition().toPoint()
-        edges = window.edges_at(window.mapFromGlobal(position))
+        edges = window.edges_at(window.mapFromGlobal(position)) if isinstance(window, Panel) else None
         if edges:
             window.windowHandle().startSystemResize(edges)
             return True
-        editing = isinstance(watched.parent(), QTextBrowser) and not watched.parent().isReadOnly()
+        field = watched.parent()
+        editing = (
+            isinstance(field, QPlainTextEdit)
+            or (isinstance(field, QTextBrowser) and not field.isReadOnly())
+            or (isinstance(watched, QLineEdit) and bool(watched.text()))
+        )
         if not isinstance(watched, QAbstractSlider) and not editing:
             self._target, self._origin = watched, position
         return False
@@ -183,18 +190,25 @@ class WindowMover(QObject):
         return True  # sem isto, o arraste selecionaria texto ou itens
 
 
-class ConfirmDialog(QDialog):
-    """Caixa de confirmação no visual do app."""
+class Dialog(QDialog):
+    """Janela de diálogo no visual do app."""
 
-    def __init__(self, parent: QWidget, title: str, text: str, accept: str, reject: str):
+    def __init__(self, parent: QWidget, title: str):
         # Sem StaysOnTop, no Windows a caixa abre atrás de uma janela "sempre visível".
         flags = Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
         super().__init__(parent, flags | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Fluencia")
-        body = _card(self, 22)
-        body.setContentsMargins(22, 20, 14, 12)
-        heading = label(title, "title")
-        heading.setStyleSheet("font-size: 16px; font-weight: 600;")
+        self.body = _card(self, 22)
+        self.body.setContentsMargins(22, 20, 14, 12)
+        self.body.addWidget(label(title, "title"))
+        self.body.addSpacing(8)
+
+
+class ConfirmDialog(Dialog):
+    """Caixa de confirmação."""
+
+    def __init__(self, parent: QWidget, title: str, text: str, accept: str, reject: str):
+        super().__init__(parent, title)
         message = label(text)
         message.setMinimumWidth(360)
         self.accept_button = ActionButton(accept, strong=True)
@@ -205,11 +219,9 @@ class ConfirmDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.accept_button)
         buttons.addWidget(self.reject_button)
-        body.addWidget(heading)
-        body.addSpacing(8)
-        body.addWidget(message)
-        body.addSpacing(16)
-        body.addLayout(buttons)
+        self.body.addWidget(message)
+        self.body.addSpacing(16)
+        self.body.addLayout(buttons)
 
 
 class Page(QWidget):

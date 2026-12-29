@@ -18,9 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..cards.controller import CardsController
 from ..languages import LANGUAGES, language_name
 from ..reading.controller import Mark, ReadingController
 from ..reading.segment import Token
+from .cards.create import CardDialog, Draft
 from .theme import KIND_COLOR, KIND_LABEL, MUTED, SOFT, TEXT
 from .widgets import ActionButton, ElidedLabel, ItemDelegate, TabButton, label, separator
 from .window import Page
@@ -30,6 +32,8 @@ class SentenceView(QWidget):
     """A frase aberta, com uma linha pontilhada sob cada expressão. Clicar abre a explicação."""
 
     picked = Signal(object)  # Mark ou None
+    selected = Signal()  # outra frase do parágrafo
+    menu_requested = Signal(QPoint)
 
     WIDEST = 660
     LEADING = 1.5
@@ -40,13 +44,16 @@ class SentenceView(QWidget):
         self._tokens: list[Token] = []
         self._marks: list[Mark] = []
         self._active: Mark | None = None
+        self._spans: list[tuple[int, int]] = []
+        self.sentence: int | None = None  # frase escolhida, quando há várias
         policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
         self.setMouseTracking(True)
 
-    def show_sentence(self, text: str, tokens: list[Token]) -> None:
+    def show_sentence(self, text: str, tokens: list[Token], spans: list[tuple[int, int]]) -> None:
         self._text, self._tokens, self._marks, self._active = text, tokens, [], None
+        self._spans, self.sentence = spans, None
         self.setAccessibleName(text)
         self.updateGeometry()
         self.update()
@@ -111,12 +118,24 @@ class SentenceView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         layout = self._layout(self.width())
+        if self.sentence is not None:
+            self._draw_selection(painter, layout, *self._spans[self.sentence])
         for mark, level in zip(self._marks, self._levels()):
             color = QColor(KIND_COLOR[mark.kind])
             for start, end in self._segments(mark):
                 self._draw_segment(painter, layout, start, end, color, level, mark is self._active)
         painter.setPen(QColor(TEXT))
         layout.draw(painter, QPointF(0, 0))
+
+    def _draw_selection(self, painter, layout, start: int, end: int) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 22))
+        for number in range(layout.lineCount()):
+            line = layout.lineAt(number)
+            first, last = max(start, line.textStart()), min(end, line.textStart() + line.textLength())
+            if first < last:
+                left, right = line.cursorToX(first)[0], line.cursorToX(last)[0]
+                painter.drawRoundedRect(QRectF(left - 4, line.y() - 2, right - left + 8, line.height() + 4), 5, 5)
 
     def _draw_segment(self, painter, layout, start: int, end: int, color: QColor, level: int, active: bool) -> None:
         for number in range(layout.lineCount()):
@@ -152,17 +171,38 @@ class SentenceView(QWidget):
                         return self._covering(index)
         return []
 
+    def _select_at(self, position: QPointF, toggle: bool) -> None:
+        """Escolhe a frase sob o mouse; clicar de novo desfaz."""
+        if len(self._spans) < 2:
+            return
+        layout = self._layout(self.width())
+        for number in range(layout.lineCount()):
+            line = layout.lineAt(number)
+            if line.y() <= position.y() < line.y() + line.height() * self.LEADING:
+                cursor = line.xToCursor(position.x())
+                index = next((i for i, (_, end) in enumerate(self._spans) if cursor <= end), None)
+                self.sentence = None if toggle and index == self.sentence else index
+                self.selected.emit()
+                self.update()
+                return
+
+    def contextMenuEvent(self, event) -> None:
+        self._select_at(QPointF(event.pos()), toggle=False)
+        self.menu_requested.emit(event.globalPos())
+
     def mouseMoveEvent(self, event) -> None:
         marks = self._marks_at(event.position())
         self.setCursor(Qt.CursorShape.PointingHandCursor if marks else Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event) -> None:
-        if not self.rect().contains(event.position().toPoint()):
+        if event.button() != Qt.MouseButton.LeftButton or not self.rect().contains(event.position().toPoint()):
             return  # a janela foi arrastada
         marks = self._marks_at(event.position())
         if marks:  # cliques seguidos percorrem as expressões sobrepostas
             following = marks.index(self._active) + 1 if self._active in marks else 0
             self.picked.emit(marks[following] if following < len(marks) else None)
+        else:
+            self._select_at(event.position(), toggle=True)
 
 
 class LibraryView(QWidget):
@@ -350,9 +390,10 @@ class ReaderView(QWidget):
 
     closed = Signal()
 
-    def __init__(self, controller: ReadingController):
+    def __init__(self, controller: ReadingController, cards: CardsController):
         super().__init__()
-        self._controller = controller
+        self._controller, self._cards = controller, cards
+        self._notice = ""  # aviso até a próxima frase
         self._active: Mark | None = None
         self._show_translation = False
         self._show_tips = False
@@ -375,6 +416,7 @@ class ReaderView(QWidget):
 
         self._sentence = SentenceView()
         self._sentence.picked.connect(self._pick)
+        self._sentence.menu_requested.connect(self._open_menu)
         self._card = QLabel()
         self._translation = label(name="translation")
         self._tips = QLabel()
@@ -426,6 +468,9 @@ class ReaderView(QWidget):
         self._position.setWordWrap(False)
         self._tips_button = ActionButton("Dicas", "D")
         self._tips_button.clicked.connect(self.toggle_tips)
+        self._card_button = ActionButton("Adicionar ao baralho", "A")
+        self._card_button.setToolTip("Cria um cartão com a frase; no parágrafo, clique antes na frase desejada")
+        self._card_button.clicked.connect(self.create_card)
         self._translation_button = ActionButton("Ver tradução", "T", strong=True)
         self._translation_button.clicked.connect(self.toggle_translation)
         footer = QHBoxLayout()
@@ -434,6 +479,7 @@ class ReaderView(QWidget):
         footer.addWidget(self._position)
         footer.addSpacing(8)
         footer.addWidget(self._status, 1)
+        footer.addWidget(self._card_button)
         footer.addWidget(self._tips_button)
         footer.addWidget(self._translation_button)
 
@@ -465,6 +511,42 @@ class ReaderView(QWidget):
         self._show_tips = not self._show_tips
         self._render()
 
+    def _open_menu(self, position: QPoint) -> None:
+        menu = QMenu(self)
+        menu.addAction("Adicionar ao baralho\tA", self.create_card)
+        menu.exec(position)
+
+    def create_card(self) -> None:
+        """Abre o cartão já preenchido com a frase, a tradução, as notas e as expressões."""
+        controller, chosen = self._controller, self._sentence.sentence
+        unit = controller.unit if chosen is None else [controller.unit[chosen]]
+        start, end = controller.spans[chosen] if chosen is not None else (0, len(controller.text))
+        text = controller.text[start:end]
+        translation = " ".join(s.translation for s in unit) if all(s.translation for s in unit) else ""
+        marks = [
+            mark for mark in controller.marks() if all(start <= controller.tokens[i].start < end for i in mark.words)
+        ]
+        variants = [Draft("Tradução", text, translation)]
+        notes = [f"**{mark.text}**: {mark.meaning}" for mark in marks]
+        if chosen is None and controller.analysis:
+            notes += controller.analysis["tips"]
+        if notes and translation:
+            variants.append(Draft("Tradução e notas", text, "\n\n".join([translation, *notes])))
+        if self._active in marks:  # a expressão aberta aparece primeiro
+            marks.sort(key=lambda mark: mark is not self._active)
+        marks = marks[:3]
+        for mark in marks:
+            name = mark.text if len(mark.text) <= 24 else f"{mark.text[:23]}…"
+            variants.append(Draft(name, mark.text, f"{mark.meaning}\n\n{text}"))
+        dialog = CardDialog(
+            self.window(), self._cards, language_name(controller.book["language_code"]), variants, "leitura"
+        )
+        if self._active in marks:
+            dialog.select(len(variants) - len(marks))
+        if dialog.exec():
+            self._notice = dialog.message
+            self._render()
+
     def escape(self) -> None:
         if self._active is not None:
             self._pick(None)
@@ -480,8 +562,9 @@ class ReaderView(QWidget):
         if controller.book is None:
             return
         self._active, self._show_translation, self._show_tips = None, False, False
+        self._notice = ""
         self._title.show_text(controller.book["title"], MUTED)
-        self._sentence.show_sentence(controller.text, controller.tokens)
+        self._sentence.show_sentence(controller.text, controller.tokens, controller.spans)
         self._slider.blockSignals(True)
         self._slider.setRange(0, controller.count - 1)
         self._slider.setPageStep(max(1, controller.count // 20))
@@ -514,7 +597,7 @@ class ReaderView(QWidget):
         self._tips_button.set_action("Ocultar dicas" if self._show_tips else "Dicas", "D")
         self._tips.setVisible(self._show_tips)
         self._tips.setText(_tips_html(marks, analysis) if analysis else "Preparando as dicas…")
-        self._status.show_text(controller.message, TEXT if controller.error else SOFT)
+        self._status.show_text(self._notice or controller.message, TEXT if controller.error else SOFT)
 
 
 def _duration(seconds: float) -> str:
@@ -568,12 +651,12 @@ class ReadingPage(Page):
     SIZE = QSize(860, 600)
     MINIMUM = QSize(720, 440)
 
-    def __init__(self, controller: ReadingController):
+    def __init__(self, controller: ReadingController, cards: CardsController):
         super().__init__()
         self._controller = controller
         self.setAcceptDrops(True)
         self.library = LibraryView(controller)
-        self.reader = ReaderView(controller)
+        self.reader = ReaderView(controller, cards)
         self._stack = QStackedWidget()
         self._stack.addWidget(self.library)
         self._stack.addWidget(self.reader)
@@ -607,6 +690,7 @@ class ReadingPage(Page):
             ("T", reader.toggle_translation, reading),
             ("Return", reader.toggle_translation, reading),
             ("D", reader.toggle_tips, reading),
+            ("A", reader.create_card, reading),
             ("Escape", reader.escape, reading),
             ("Return", library.open_current, in_library),
             ("Ctrl+O", library.choose_file, in_library),

@@ -4,15 +4,17 @@ from PySide6.QtCore import QObject, QSettings
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog
 
+from ..cards.controller import CardsController
 from ..controller import RUNNING, Controller, State
 from ..reading.controller import ReadingController
 from ..updater import Updater
+from .cards.page import CardsPage
 from .history import HistoryPage
 from .reading import ReadingPage
 from .talk import CompactWindow, TalkPage
 from .window import ConfirmDialog, MainWindow, Panel
 
-TALK, READING, HISTORY = range(3)
+TALK, READING, HISTORY, CARDS = range(4)
 
 
 class Shell(QObject):
@@ -22,6 +24,7 @@ class Shell(QObject):
         self,
         controller: Controller,
         reading: ReadingController,
+        cards: CardsController,
         settings: QSettings,
         updater: Updater,
         warn: Callable[[str], None],
@@ -31,9 +34,11 @@ class Shell(QObject):
         self._warn = warn
         self.on_top = settings.value("on_top", True, bool)
         self.talk = TalkPage(controller)
-        self.reading = ReadingPage(reading)
-        self.history = HistoryPage(controller)
-        self.main = MainWindow(settings, self.on_top, [self.talk, self.reading, self.history])
+        self.reading = ReadingPage(reading, cards)
+        self.history = HistoryPage(controller, cards)
+        self.cards = CardsPage(cards)
+        pages = [self.talk, self.reading, self.history, self.cards]
+        self.main = MainWindow(settings, self.on_top, pages)
         self.main.leaving = self._may_open
         self.bar = CompactWindow(controller, settings, self.on_top)
         self._compact = settings.value("compact", False, bool) and self.main.index == TALK

@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
@@ -165,6 +165,7 @@ class ItemDelegate(QStyledItemDelegate):
 
     SUBTITLE = Qt.ItemDataRole.UserRole + 1
     PROGRESS = Qt.ItemDataRole.UserRole + 2  # de 0 a 1
+    CHECKED = Qt.ItemDataRole.UserRole + 3  # mostra uma caixa de seleção
 
     def sizeHint(self, _option, index) -> QSize:
         return QSize(0, 58 if index.data(self.PROGRESS) is None else 68)
@@ -179,8 +180,18 @@ class ItemDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(255, 255, 255, 26 if selected else 12))
             painter.drawRoundedRect(area, 8, 8)
         font = QFont(option.font)
+        checked = index.data(self.CHECKED)
+        if checked is not None:
+            box = QRect(area.left() + 12, area.top() + 20, 16, 16)
+            painter.setPen(QPen(QColor(ACCENT if checked else MUTED), 1.4))
+            painter.setBrush(QColor(ACCENT) if checked else Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(box, 4, 4)
+            if checked:
+                painter.setPen(QPen(QColor("#202020"), 2))
+                painter.drawPolyline([box.topLeft() + QPoint(*p) for p in ((4, 8), (7, 11), (12, 5))])
+            area.setLeft(area.left() + 28)
         for pixels, color, top, text in (
-            (14, TEXT, 8, index.data()),
+            (14, MUTED if checked is False else TEXT, 8, index.data()),
             (12, SOFT if selected else MUTED, 30, index.data(self.SUBTITLE)),
         ):
             font.setPixelSize(pixels)
