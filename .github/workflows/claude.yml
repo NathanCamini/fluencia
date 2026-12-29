@@ -40,16 +40,27 @@ jobs:
             libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2t64
           python -m pip install -q -r requirements.txt pyflakes
 
+      # O Sonnet 5.6 pede o Claude Code 2.1.354 ou mais novo, e a action ainda instala um anterior.
+      - name: Instalar o Claude Code
+        id: cli
+        run: |
+          npm install -g --silent @anthropic-ai/claude-code@2.1.358
+          claude --version
+          echo "path=$(command -v claude)" >> "$GITHUB_OUTPUT"
+
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.cli.outputs.path }}
           track_progress: "true"
           label_trigger: claude
           additional_permissions: |
             actions: read
           settings: |
             {"permissions": {"deny": ["Edit(.github/**)"]}}
+          # Com o executável próprio, a action deixa de ligar o modo automático sozinha.
           claude_args: >-
+            --model claude-sonnet-5-6 --permission-mode auto
             --allowedTools "Bash(python -m pyflakes:*),Bash(python packaging/test/telas.py:*)"
           prompt: |
             Responda sempre em português do Brasil e siga o CLAUDE.md.
