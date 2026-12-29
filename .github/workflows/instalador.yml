@@ -69,8 +69,10 @@ jobs:
           foreach ($round in "primeira abertura", "segunda abertura") {
             $app = Start-Process $exe "--self-test `"$test`"" -PassThru
             "$round`: iniciada às $($app.StartTime.ToString('HH:mm:ss.ff'))"
-            if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; exit 1 }
-            Get-Content test/report.txt -Encoding utf8
+            if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; $stuck = $true }
+            Get-Content test/stuck.txt -ErrorAction SilentlyContinue | Select-Object -First 40
+            if ($stuck) { break }
+            Get-Content test/report.txt -Encoding utf8 -ErrorAction SilentlyContinue
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue
           $report = @(Get-Content test/report.txt -Encoding utf8)

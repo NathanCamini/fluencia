@@ -5,6 +5,7 @@ book.pdf, e OLLAMA_URL deve apontar para um Ollama simulado.
 """
 
 import ctypes
+import faulthandler
 import os
 import threading
 import time
@@ -26,6 +27,9 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
     target = Path(folder)
     started = time.monotonic()
     opened = datetime.now()
+    # Se algo travar, registra onde e encerra.
+    stuck = open(target / "stuck.txt", "w", encoding="utf-8")
+    faulthandler.dump_traceback_later(300, exit=True, file=stuck)
     timer = QTimer(controller, interval=500)
 
     def step() -> None:
@@ -44,6 +48,7 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
             lines.append("OK")
         except Exception:
             lines.append(traceback.format_exc())
+        faulthandler.cancel_dump_traceback_later()
         (target / "report.txt").write_text("\n".join(lines), encoding="utf-8")
         if "FLUENCIA_TEST_UPDATE_API" in os.environ:
             shell.open_tab(TALK)
@@ -202,10 +207,15 @@ def _interaction(controller, shell) -> list[str]:
 
         def answer(button=button) -> None:
             dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                return
+            watch.stop()
             point = center(getattr(dialog, button))
             threading.Thread(target=mouse, args=(point, point), daemon=True).start()
 
-        QTimer.singleShot(1500, answer)
+        watch = QTimer(interval=300)
+        watch.timeout.connect(answer)
+        watch.start()
         click(window.tabs[READING])
         _wait(lambda: QApplication.activeModalWidget() is None, 20)
         assert window.index == expected, f"{button}: abriu a aba {window.index}"

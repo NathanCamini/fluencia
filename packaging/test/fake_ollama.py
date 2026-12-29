@@ -3,7 +3,7 @@ import json,sys,time,threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 log=[]; conf={"delay":0.03,"down":False,"badjson":set()}
 def answer(b):
-    props=b["format"]["properties"]; user=b["messages"][-1]["content"]; sys_=b["messages"][0]["content"]
+    props=b["format"]["properties"]; user=b["messages"][-1]["content"]
     if "topic" in props: return {"topic":"minhas férias na Bahia","language_code":"en","language_name":"inglês"}
     if "suggestions" in props: return {"suggestions":["The best part was…","After that, we left.","Honestly, I loved it."]}
     if "translation" in props:
