@@ -65,6 +65,22 @@ class Database:
             (feedback, _now(), session_id),
         )
 
+    def replace_transcript(self, session_id: int, lines: list[str]) -> None:
+        """Grava a transcrição editada; cada linha é uma frase."""
+        times = [
+            row["spoken_at"]
+            for row in self._db.execute(
+                "SELECT spoken_at FROM utterances WHERE session_id=? ORDER BY id", (session_id,)
+            )
+        ]
+        with self._db:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM utterances WHERE session_id=?", (session_id,))
+            self._db.executemany(
+                "INSERT INTO utterances (session_id, spoken_at, text) VALUES (?,?,?)",
+                [(session_id, times[min(i, len(times) - 1)], text) for i, text in enumerate(lines)],
+            )
+
     def delete_session(self, session_id: int) -> None:
         self._db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
 

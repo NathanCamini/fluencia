@@ -48,6 +48,7 @@ class Config:
     whisper_device: str
     pause_ms: int
     input_device: int | str | None
+    hotkey: str
 
     def problem(self) -> str:
         """Descreve o primeiro erro de configuração, ou retorna vazio."""
@@ -62,10 +63,29 @@ class Config:
         return ""
 
 
-def load_config() -> Config:
-    if not ENV_FILE.exists() and (ROOT / ".env.example").exists():
+def _update_env_file() -> None:
+    """Cria o arquivo de configuração ou acrescenta as opções que surgiram em versões novas."""
+    example = ROOT / ".env.example"
+    if not example.exists():
+        return
+    if not ENV_FILE.exists():
         ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / ".env.example", ENV_FILE)
+        shutil.copyfile(example, ENV_FILE)
+        return
+
+    def keys(text: str) -> set[str]:
+        lines = (line for line in text.splitlines() if "=" in line and not line.startswith("#"))
+        return {line.split("=", 1)[0].strip() for line in lines}
+
+    current = ENV_FILE.read_text(encoding="utf-8-sig")
+    blocks = example.read_text(encoding="utf-8").strip().split("\n\n")
+    missing = [block for block in blocks if keys(block) and not keys(block) & keys(current)]
+    if missing:
+        ENV_FILE.write_text("\n\n".join([current.rstrip(), *missing]) + "\n", encoding="utf-8")
+
+
+def load_config() -> Config:
+    _update_env_file()
     load_dotenv(ENV_FILE, encoding="utf-8-sig")
 
     def env(name: str, default: str = "") -> str:
@@ -88,4 +108,5 @@ def load_config() -> Config:
         whisper_device=env("WHISPER_DEVICE", "cpu").lower(),
         pause_ms=int(env("PAUSE_MS", "600")),
         input_device=_device(env("INPUT_DEVICE")),
+        hotkey=os.environ.get("HOTKEY", "ctrl+alt+space").strip().lower(),
     )

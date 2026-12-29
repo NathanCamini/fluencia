@@ -19,9 +19,13 @@ class State(Enum):
     SETUP = auto()  # aguardando tema e idioma
     EXTRACTING = auto()  # interpretando tema e idioma
     LIVE = auto()
+    PAUSED = auto()  # microfone fechado, sessão aberta
     STOPPING = auto()  # transcrevendo as últimas frases
 
 
+RUNNING = (State.SETUP, State.EXTRACTING, State.LIVE, State.PAUSED)
+PAUSED_MESSAGE = "Em pausa. O microfone está desligado."
+MIC_ERROR = "Não foi possível abrir o microfone. Verifique a permissão no Windows."
 HINT = "Ouvindo. Diga o tema e o idioma."
 
 
@@ -96,7 +100,7 @@ class Controller(QObject):
     def toggle(self) -> None:
         if self.state is State.IDLE:
             self.start()
-        elif self.state in (State.SETUP, State.EXTRACTING, State.LIVE):
+        elif self.state in RUNNING:
             self.stop()
 
     def start(self) -> None:
@@ -106,8 +110,17 @@ class Controller(QObject):
             self._prepare()
             return
         self._token += 1
-        token = self._token
         self._reset()
+        if not self._open_mic():
+            self._set(State.IDLE, MIC_ERROR)
+            return
+        self.transcript_changed.emit([], "")
+        self.suggestions_changed.emit([])
+        self._set(State.SETUP, HINT)
+        threading.Thread(target=self._warm_up, daemon=True).start()
+
+    def _open_mic(self) -> bool:
+        token = self._token
         try:
             self._mic.start(
                 on_utterance=lambda audio: self._audio.emit(token, audio),
@@ -115,17 +128,24 @@ class Controller(QObject):
                 on_speaking=self.speaking_changed.emit,
                 on_error=lambda message: self._audio_error.emit(token, message),
             )
+            return True
         except Exception:
             log.exception("Falha ao abrir o microfone")
-            self._set(State.IDLE, "Não foi possível abrir o microfone. Verifique a permissão no Windows.")
-            return
-        self.transcript_changed.emit([], "")
-        self.suggestions_changed.emit([])
-        self._set(State.SETUP, HINT)
-        threading.Thread(target=self._warm_up, daemon=True).start()
+            return False
+
+    def toggle_pause(self) -> None:
+        if self.state is State.LIVE:
+            self._mic.stop()  # a frase em andamento ainda é transcrita
+            self.speaking_changed.emit(False)
+            self._set(State.PAUSED, PAUSED_MESSAGE)
+        elif self.state is State.PAUSED:
+            if self._open_mic():
+                self._set(State.LIVE, self._live_message())
+            else:
+                self._set(State.PAUSED, MIC_ERROR)
 
     def stop(self) -> None:
-        if self.state not in (State.SETUP, State.EXTRACTING, State.LIVE):
+        if self.state not in RUNNING:
             return
         self._mic.stop()  # a última frase entra na fila antes do pedido de parada
         self.speaking_changed.emit(False)
@@ -221,7 +241,7 @@ class Controller(QObject):
     def _on_audio(self, token: int, audio) -> None:
         if token != self._token:
             return
-        if self.state is State.LIVE:
+        if self.state in (State.LIVE, State.PAUSED):
             self._stt.submit(
                 audio, self._ctx.language_code, lambda t, e: self._live_text.emit(token, t, e)
             )
@@ -305,7 +325,7 @@ class Controller(QObject):
         self.transcript_changed.emit(list(self._lines), "")
         if not text:
             return
-        if self.state is State.LIVE:
+        if self.state in (State.LIVE, State.PAUSED):
             self._suggest()
 
     def _warm_up(self) -> None:
@@ -335,7 +355,7 @@ class Controller(QObject):
 
     def _on_suggested(self, token: int, items: list, error: str) -> None:
         self._suggesting = False
-        if self.state is not State.LIVE:
+        if self.state not in (State.LIVE, State.PAUSED):
             return
         if token != self._token:  # resposta de uma sessão anterior
             self._suggest()
@@ -343,7 +363,8 @@ class Controller(QObject):
         if items:
             self.suggestions_changed.emit(items)
             error = ""
-        self.state_changed.emit(self.state, error or self._live_message())
+        if self.state is State.LIVE:
+            self.state_changed.emit(self.state, error or self._live_message())
         if self._stale:
             self._suggest()
 
