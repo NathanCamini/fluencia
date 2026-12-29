@@ -1,4 +1,4 @@
-<img src="docs/logo.jpeg" height="220" alt="logo Fluencia">
+<img src="docs/fluencia.png" width="720" alt="Fluencia: conversa, leitura e cartões para aprender idiomas">
 
 # Fluencia
 
