@@ -29,7 +29,7 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
     opened = datetime.now()
     # Se algo travar, registra onde e encerra.
     stuck = open(target / "stuck.txt", "w", encoding="utf-8")
-    faulthandler.dump_traceback_later(300, exit=True, file=stuck)
+    faulthandler.dump_traceback_later(100, exit=True, file=stuck)
     timer = QTimer(controller, interval=500)
 
     def step() -> None:
@@ -209,11 +209,22 @@ def _interaction(controller, shell) -> list[str]:
             dialog = QApplication.activeModalWidget()
             if dialog is None:
                 return
-            watch.stop()
+            import base64
+            from PySide6.QtCore import QBuffer, QPoint as QP
+            n = shell.__dict__.setdefault("n", 0); shell.n += 1
+            b = getattr(dialog, button); p = center(b)
+            class PT(ctypes.Structure): _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+            user32.WindowFromPoint.argtypes = [PT]; user32.WindowFromPoint.restype = ctypes.c_void_p
+            info = f"n{n} {button} dlg={dialog.geometry().getRect()} btn={p.toTuple()} vis={dialog.isVisible()} dlgid={int(dialog.winId())} mainid={int(window.winId())} hit={user32.WindowFromPoint(PT(p.x(), p.y()))} fg={user32.GetForegroundWindow()} under={type(QApplication.widgetAt(p)).__name__} main={window.geometry().getRect()}\n"
+            with open(r"test\dbg.txt", "a") as f: f.write(info)
+            if n == 1:
+                buf = QBuffer(); buf.open(QBuffer.OpenModeFlag.WriteOnly); QApplication.primaryScreen().grabWindow(0).save(buf, "JPG", 60)
+                with open(r"test\dbg.txt", "a") as f: f.write("IMG dlg " + base64.b64encode(bytes(buf.data())).decode() + "\n")
+            if n > 6: watch.stop()
             point = center(getattr(dialog, button))
             threading.Thread(target=mouse, args=(point, point), daemon=True).start()
 
-        watch = QTimer(interval=300)
+        watch = QTimer(interval=1500)
         watch.timeout.connect(answer)
         watch.start()
         click(window.tabs[READING])
