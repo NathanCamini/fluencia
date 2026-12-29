@@ -1,5 +1,9 @@
 # Novidades
 
+## 29 de dezembro de 2026: botão Estudar agora
+
+- Na aba Cartões, o botão **Estudar** agora se chama **Estudar agora**. O atalho continua sendo `Enter`.
+
 ## 29 de dezembro de 2026: importar baralhos do Anki
 
 - **Importar baralho** (`I`) na aba Cartões, ou arraste o arquivo para a janela: `.apkg` e `.colpkg` de qualquer versão do Anki, `.txt`, `.csv` e `.tsv`.

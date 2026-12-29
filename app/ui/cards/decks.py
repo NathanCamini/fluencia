@@ -227,7 +227,7 @@ class DecksView(QWidget):
         self._browse.clicked.connect(self.open_browser)
         self._add = ActionButton("Adicionar", "A")
         self._add.clicked.connect(self.create)
-        self._start = ActionButton("Estudar", "Enter", strong=True)
+        self._start = ActionButton("Estudar agora", "Enter", strong=True)
         self._start.clicked.connect(self.start)
         footer = QHBoxLayout()
         footer.setContentsMargins(22, 4, 10, 8)

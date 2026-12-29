@@ -27,7 +27,7 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 
 **Leitura:** arraste um PDF para a aba. O livro é traduzido em segundo plano enquanto você lê. PDFs escaneados precisam passar por OCR antes. Deixe o app aberto, mesmo escondido, e o computador não suspende enquanto houver livro sendo traduzido. Com o leitor em uso, a tradução do livro espera, e as frases abertas recebem uma versão rápida, refeita depois.
 
-**Cartões:** na Leitura, **Adicionar ao baralho** (`A`) cria um cartão com a frase; no modo parágrafo, clique antes na frase. No Histórico, **Criar cartões** aceita um trecho, a sessão inteira ou as correções da avaliação, e pergunta se vai a sua fala, a versão corrigida ou as duas. Na aba, **Estudar** mostra os cartões do dia.
+**Cartões:** na Leitura, **Adicionar ao baralho** (`A`) cria um cartão com a frase; no modo parágrafo, clique antes na frase. No Histórico, **Criar cartões** aceita um trecho, a sessão inteira ou as correções da avaliação, e pergunta se vai a sua fala, a versão corrigida ou as duas. Na aba, **Estudar agora** mostra os cartões do dia.
 
 **Importar baralhos:** na aba Cartões, **Importar baralho** (`I`), ou arraste o arquivo para a janela. Aceita `.apkg` e `.colpkg` de qualquer versão do Anki, `.txt`, `.csv` e `.tsv` com as diretivas do Anki, e os baralhos do Anki aberto, com o AnkiConnect. Antes de gravar, escolha o que fazer com notas repetidas, se o progresso vem junto e o baralho de destino. Áudios, imagens, modelos e lacunas (cloze) aparecem como no Anki e saem de novo na exportação.
 
