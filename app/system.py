@@ -36,6 +36,15 @@ def keep_awake(active: bool) -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system_required if active else 0))
 
 
+def leave(code: int) -> None:
+    """Encerra o processo na hora: não espera rede, transcrição nem o motor de páginas, que falha ao ser desmontado."""
+    if os.name == "nt":
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess(ctypes.c_void_p(kernel.GetCurrentProcess()), code)
+    os._exit(code)
+
+
 def reveal(path: Path) -> None:
     """Abre a pasta com o arquivo selecionado."""
     if os.name == "nt":

@@ -18,6 +18,7 @@ from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.hotkey import GlobalHotkey  # noqa: E402
 from app.reading.controller import ReadingController  # noqa: E402
+from app.system import leave  # noqa: E402
 from app.ui.cards.view import register_scheme  # noqa: E402
 from app.ui.shell import Shell  # noqa: E402
 from app.ui.theme import STYLE  # noqa: E402
@@ -87,11 +88,10 @@ def main() -> int:
     hotkey.start(cfg.hotkey)
     shell.window.show()
     code = app.exec()
+    settings.sync()
     lock.unlock()
-    # Sai daqui mesmo: não espera chamadas de rede ou de transcrição em andamento, nem o motor de páginas,
-    # que leva vários segundos para se desmontar.
     logging.shutdown()
-    os._exit(code)
+    leave(code)
 
 
 if __name__ == "__main__":

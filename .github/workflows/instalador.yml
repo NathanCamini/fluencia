@@ -106,26 +106,18 @@ jobs:
           $old = Start-Process $exe "--self-test `"$PWD\test`"" -PassThru
           Remove-Item env:FLUENCIA_TEST_UPDATE_API
           if (-not $old.WaitForExit(300000)) { "O app não encerrou para atualizar"; $failed = $true }
-          $written = $null
-          foreach ($i in 1..60) {
+          # O app reaberto grava sua versão nas configurações.
+          $settings = "$env:LOCALAPPDATA\Fluencia\settings.ini"
+          foreach ($i in 1..90) {
             Start-Sleep 2
-            $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
-            if ($new) { break }
+            $opened = Get-Content $settings -ErrorAction SilentlyContinue | Select-String "^version=$env:VERSION"
+            if ($opened) { break }
           }
           Get-Content test/update-error.txt -ErrorAction SilentlyContinue
-          Start-Sleep 15
-          $new = Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
-          "app antigo encerrou às $($old.ExitTime.ToString('HH:mm:ss')); novo aberto às $(@($new)[0].StartTime.ToString('HH:mm:ss')); processos: $(@($new).Count)"
-          "arquivos trocados às $((Get-Item $exe).LastWriteTime.ToString('HH:mm:ss')), versão $(Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String '^version')"
-          Get-CimInstance Win32_Process -Filter "Name like 'Fluencia%' or Name like 'QtWeb%'" | ForEach-Object { "PROC $($_.ProcessId) pai $($_.ParentProcessId) $($_.CreationDate.ToString('HH:mm:ss.f')) $($_.CommandLine)" }
-          "OLD $($old.Id) inicio $($old.StartTime.ToString('HH:mm:ss')) relatorio $((Get-Item test/report.txt).LastWriteTime.ToString('HH:mm:ss.f'))"
-          Get-ChildItem "$env:LOCALAPPDATA\Fluencia" -Recurse -Filter instalacao.log | ForEach-Object { Get-Content $_ | Where-Object { $_ -notmatch "Dest file|Time stamp|Installing the file|Successfully installed|Version of|Dest filename|-- File entry|Setting file|Directory for" } | Select-Object -First 80 }
-          anki\Scripts\python -c "import base64,io; from PIL import ImageGrab; i=ImageGrab.grab(); i.thumbnail((900,900)); b=io.BytesIO(); i.convert('RGB').save(b,'JPEG',quality=60); t=base64.b64encode(b.getvalue()).decode(); print('IMG fim.png'); [print(t[k:k+180]) for k in range(0,len(t),180)]; print('FIM')"
-          Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-Object -First 12
-          Get-Process Fluencia-Instalador* -ErrorAction SilentlyContinue | Select-Object Name, Id
+          $new = @(Get-Process Fluencia -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id)
+          "app antigo encerrou às $($old.ExitTime.ToString('HH:mm:ss')), código $($old.ExitCode); novo aberto às $($new[0].StartTime.ToString('HH:mm:ss')), $opened; processos: $($new.Count)"
           Stop-Process $server
-          $opened = Get-Content "$env:LOCALAPPDATA\Fluencia\settings.ini" | Select-String "^version=$env:VERSION"
-          if ($failed -or @($new).Count -ne 1 -or -not $opened -or @($new)[0].StartTime -lt $old.ExitTime) { exit 1 }
+          if ($failed -or $old.ExitCode -ne 0 -or $new.Count -ne 1 -or -not $opened) { exit 1 }
           Stop-Process $new
 
       - uses: actions/upload-artifact@v4
