@@ -12,5 +12,5 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q PySide6-Essentials pydantic python-dotenv
       - run: sudo apt-get install -y -q libegl1 libgl1 >/dev/null
-      - run: curl -fsSL https://ollama.com/install.sh | sh && sleep 3 && ollama pull gemma4:e2b-it-qat >/dev/null 2>&1; ollama pull gemma4:e4b-it-qat >/dev/null 2>&1; ollama list
+      - run: curl -fsSL https://ollama.com/install.sh | sh; (ollama list >/dev/null 2>&1 || (nohup ollama serve >/tmp/o.log 2>&1 &)); sleep 6; ollama pull gemma4:e2b-it-qat >/dev/null 2>&1; ollama pull gemma4:e4b-it-qat >/dev/null 2>&1; ollama list
       - run: python tmp_eval/eval2.py
