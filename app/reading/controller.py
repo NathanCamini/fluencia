@@ -195,12 +195,12 @@ class ReadingController(QObject):
         return "Preparando as dicas…" if self.translation else "Traduzindo…"
 
     def marks(self) -> list[Mark]:
-        """Expressões da IA; enquanto não chegam, as que o próprio app reconhece."""
-        found = self.analysis["expressions"] if self.analysis else self._local_expressions()
-        marks = []
-        for item in found:
+        """Expressões apontadas pela IA, mais as que o próprio app reconhece e ela não citou."""
+        found = self.analysis["expressions"] if self.analysis else []
+        marks: list[Mark] = []
+        for item in [*found, *self._local_expressions()]:
             indices = locate(item["words"], self.tokens)
-            if indices:
+            if indices and not any(set(indices) <= set(mark.words) for mark in marks):
                 text = " … ".join(self._runs(indices))
                 marks.append(Mark(indices, text, item["kind"], item["meaning"]))
         return marks
