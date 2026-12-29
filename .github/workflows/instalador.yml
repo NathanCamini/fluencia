@@ -71,8 +71,7 @@ jobs:
             "$round`: iniciada às $($app.StartTime.ToString('HH:mm:ss.ff'))"
             if (-not $app.WaitForExit(420000)) { $app.Kill(); "O programa não encerrou"; $stuck = $true }
             Get-Content test/stuck.txt -ErrorAction SilentlyContinue | Select-Object -First 40
-            Get-Content test/dbg.txt
-            break
+            if ($stuck) { break }
             Get-Content test/report.txt -Encoding utf8 -ErrorAction SilentlyContinue
           }
           Get-Content "$env:LOCALAPPDATA\Fluencia\app.log" -Encoding utf8 -ErrorAction SilentlyContinue

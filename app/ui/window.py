@@ -187,7 +187,9 @@ class ConfirmDialog(QDialog):
     """Caixa de confirmação no visual do app."""
 
     def __init__(self, parent: QWidget, title: str, text: str, accept: str, reject: str):
-        super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        # Sem StaysOnTop, no Windows a caixa abre atrás de uma janela "sempre visível".
+        flags = Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
+        super().__init__(parent, flags | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Fluencia")
         body = _card(self, 22)
         body.setContentsMargins(22, 20, 14, 12)

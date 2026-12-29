@@ -29,7 +29,7 @@ def schedule(controller, reading, shell, tray, updater, folder: str) -> None:
     opened = datetime.now()
     # Se algo travar, registra onde e encerra.
     stuck = open(target / "stuck.txt", "w", encoding="utf-8")
-    faulthandler.dump_traceback_later(100, exit=True, file=stuck)
+    faulthandler.dump_traceback_later(300, exit=True, file=stuck)
     timer = QTimer(controller, interval=500)
 
     def step() -> None:
@@ -209,22 +209,11 @@ def _interaction(controller, shell) -> list[str]:
             dialog = QApplication.activeModalWidget()
             if dialog is None:
                 return
-            import base64
-            from PySide6.QtCore import QBuffer, QPoint as QP
-            n = shell.__dict__.setdefault("n", 0); shell.n += 1
-            b = getattr(dialog, button); p = center(b)
-            class PT(ctypes.Structure): _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-            user32.WindowFromPoint.argtypes = [PT]; user32.WindowFromPoint.restype = ctypes.c_void_p
-            info = f"n{n} {button} dlg={dialog.geometry().getRect()} btn={p.toTuple()} vis={dialog.isVisible()} dlgid={int(dialog.winId())} mainid={int(window.winId())} hit={user32.WindowFromPoint(PT(p.x(), p.y()))} fg={user32.GetForegroundWindow()} under={type(QApplication.widgetAt(p)).__name__} main={window.geometry().getRect()}\n"
-            with open(r"test\dbg.txt", "a") as f: f.write(info)
-            if n == 1:
-                buf = QBuffer(); buf.open(QBuffer.OpenModeFlag.WriteOnly); QApplication.primaryScreen().grabWindow(0).save(buf, "JPG", 60)
-                with open(r"test\dbg.txt", "a") as f: f.write("IMG dlg " + base64.b64encode(bytes(buf.data())).decode() + "\n")
-            if n > 6: watch.stop()
+            watch.stop()
             point = center(getattr(dialog, button))
             threading.Thread(target=mouse, args=(point, point), daemon=True).start()
 
-        watch = QTimer(interval=1500)
+        watch = QTimer(interval=300)
         watch.timeout.connect(answer)
         watch.start()
         click(window.tabs[READING])
@@ -233,6 +222,27 @@ def _interaction(controller, shell) -> list[str]:
     controller.state, controller.stop = State.IDLE, original
     assert stopped == [True], "a conversa não foi encerrada"
     results.append("confirmação ao sair da conversa: ok")
+
+    def above(first: int, second: int) -> bool:
+        handle = user32.GetTopWindow(None)
+        while handle and handle not in (first, second):
+            handle = user32.GetWindow(ctypes.c_void_p(handle), 2)
+        return handle == first
+
+    user32.GetTopWindow.restype = user32.GetWindow.restype = ctypes.c_void_p
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    own, seen = int(window.winId()), []
+
+    def choose_and_cancel() -> None:
+        press(0x11, 0x4F)  # Ctrl O
+        time.sleep(3)
+        chooser = user32.GetForegroundWindow()
+        seen.append(chooser != own and above(chooser, own))
+        press(0x1B)
+
+    perform(choose_and_cancel)
+    assert seen == [True], "a janela de escolher PDF não abriu na frente"
+    results.append("escolher PDF na frente: ok")
 
     hotkey = (0x11, 0x12, 0x20)
     perform(lambda: press(*hotkey))
