@@ -257,14 +257,17 @@ class LibraryView(QWidget):
         self._empty.setVisible(not self._books)
         self._show_current()
 
-    @staticmethod
-    def _describe(book, read: float) -> str:
+    def _describe(self, book, read: float) -> str:
         parts = [language_name(book["language_code"]).capitalize(), f"{min(1.0, read):.0%} lido"]
         done = book["translated"] / book["total"]
         if done == 1:
             parts.append("traduzido")
         elif book["translating"]:
             parts.append(f"traduzindo: {int(done * 100)}%")
+            if self._controller.translator_message:
+                parts.append(self._controller.translator_message)
+            elif seconds := self._controller.remaining(book):
+                parts.append(f"cerca de {_duration(seconds)} restantes")
         elif done:
             parts.append(f"tradução pausada em {int(done * 100)}%")
         return ", ".join(parts)
@@ -278,8 +281,16 @@ class LibraryView(QWidget):
         for button in (self._delete, self._read):
             button.setVisible(book is not None)
         self._read.set_action("Continuar" if book and book["read"] else "Ler", "Enter")
-        self._translate.setVisible(book is not None and book["translated"] < book["total"])
-        self._translate.set_action("Pausar tradução" if book and book["translating"] else "Traduzir livro")
+        improvable = book is not None and self._controller.can_improve(book)
+        self._translate.setVisible(book is not None and (improvable or book["translated"] < book["total"]))
+        self._translate.set_action(
+            "Traduzir de novo"
+            if improvable
+            else "Pausar tradução"
+            if book and book["translating"]
+            else "Traduzir livro"
+        )
+        self._translate.setToolTip("Refaz a tradução com a IA configurada hoje" if improvable else "")
         if not self._confirm.isActive():
             self._delete.set_action("Excluir")
         self._add.setEnabled(not self._controller.importing)
@@ -317,7 +328,9 @@ class LibraryView(QWidget):
 
     def _toggle_translation(self) -> None:
         book = self._books.get(self._current_id())
-        if book is not None:
+        if book is not None and self._controller.can_improve(book):
+            self._controller.improve(book["id"])
+        elif book is not None:
             self._controller.set_translating(book["id"], not book["translating"])
 
     def _delete_current(self) -> None:
@@ -502,6 +515,10 @@ class ReaderView(QWidget):
         self._tips.setVisible(self._show_tips)
         self._tips.setText(_tips_html(marks, analysis) if analysis else "Preparando as dicas…")
         self._status.show_text(controller.message, TEXT if controller.error else SOFT)
+
+
+def _duration(seconds: float) -> str:
+    return f"{round(seconds / 3600)} h" if seconds >= 5400 else f"{max(1, round(seconds / 60))} min"
 
 
 def _mark_html(mark: Mark) -> str:

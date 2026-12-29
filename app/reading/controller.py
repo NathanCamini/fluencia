@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ from ..db import Database
 from ..languages import detect, language_name
 from ..llm import Analysis, describe_error
 from ..providers import AIUnavailable, Ollama
+from ..system import keep_awake
 from . import phrasal
 from .pdf import PdfError, extract
 from .segment import Token, joiner, locate, split_sentences, words
@@ -19,6 +21,7 @@ log = logging.getLogger(__name__)
 
 SETTLE_MS = 180  # evita dezenas de pedidos ao arrastar a barra de progresso
 RETRY_MS = 60_000
+QUIET_MS = 180_000  # sem mexer no leitor por este tempo, a tradução do livro volta a andar
 
 
 @dataclass
@@ -27,6 +30,7 @@ class Sentence:
     position: int
     text: str
     translation: str | None
+    draft: bool = False  # tradução do modelo rápido, a ser refeita
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class Job:
     before: str = ""
     after: str = ""
     translation: str = ""
+    draft: bool = False
 
     @property
     def key(self) -> tuple:
@@ -84,6 +89,9 @@ class ReadingController(QObject):
         self._failed: set[tuple] = set()
         self._backlog: deque[Job] = deque()  # frases a traduzir em segundo plano
         self._backlog_book: int | None = None
+        self._pace = 0.0  # segundos por frase da tradução do livro
+        self._in_background = False  # o pedido anterior também era do livro: o modelo já está carregado
+        self.translator_message = ""  # download ou problema do modelo do livro
 
         queued = Qt.ConnectionType.QueuedConnection
         self._extracted.connect(self._on_extracted, queued)
@@ -92,9 +100,12 @@ class ReadingController(QObject):
         self._settle.timeout.connect(self._pump)
         self._retry = QTimer(self, singleShot=True, interval=RETRY_MS)
         self._retry.timeout.connect(self._try_again)
+        self._quiet = QTimer(self, singleShot=True, interval=QUIET_MS)
+        self._quiet.timeout.connect(self._pump)
         ai.prepared.connect(self._on_prepared)
+        ai.translator_status.connect(self._on_translator_status, queued)
         ai.status.connect(lambda _: self.content_changed.emit(), queued)
-        ai.reserved_changed.connect(self._settle.start)
+        ai.reserved_changed.connect(self._on_reserved)
 
     # ---------- biblioteca ----------
 
@@ -131,17 +142,35 @@ class ReadingController(QObject):
             return
         # Com IA paga, traduzir o livro inteiro só começa quando o usuário pede.
         local = isinstance(self._ai.llm.translator, Ollama)
-        book_id = self._db.add_book(title, code, paragraphs, translating=local)
+        model = self._ai.llm.translator.model
+        book_id = self._db.add_book(title, code, paragraphs, translating=local, model=model)
         self.library_changed.emit()
         self.imported.emit(book_id, "")
         self._refill()
 
     def set_translating(self, book_id: int, active: bool) -> None:
         self._db.set_translating(book_id, active)
+        self._restart(book_id)
+
+    def can_improve(self, book) -> bool:
+        """O livro foi traduzido por uma IA diferente da atual."""
+        return book["translated"] == book["total"] and book["model"] != self._ai.llm.translator.model
+
+    def improve(self, book_id: int) -> None:
+        """Traduz de novo, com a IA atual, um livro que já estava pronto."""
+        self._db.restart_translation(book_id, self._ai.llm.translator.model)
+        self._restart(book_id)
+
+    def _restart(self, book_id: int) -> None:
         self._retry.stop()
+        self._quiet.stop()
         self._failed = {key for key in self._failed if key[0] != book_id}
         self.library_changed.emit()
         self._refill()
+
+    def remaining(self, book) -> float:
+        """Segundos estimados para terminar o livro que está sendo traduzido, ou 0 sem estimativa."""
+        return self._pace * (book["total"] - book["translated"]) if book["id"] == self._backlog_book else 0
 
     def delete(self, book_id: int) -> None:
         self._db.delete_book(book_id)
@@ -158,6 +187,7 @@ class ReadingController(QObject):
 
     def close_book(self) -> None:
         self.book, self._sentences, self._units = None, [], []
+        self._quiet.stop()
         self.unit_changed.emit()
         self.library_changed.emit()
 
@@ -244,6 +274,7 @@ class ReadingController(QObject):
         self._failed -= {(self.book["id"], s.paragraph, s.position) for s in self.unit}
         self._db.save_reading(self.book["id"], self.by_paragraph, *self._place)
         self.unit_changed.emit()
+        self._hold()
         if self._ai.error:
             self._ai.prepare()
         self._settle.start()
@@ -282,7 +313,7 @@ class ReadingController(QObject):
             jobs = [
                 self._translation_job(book["id"], book["language_code"], sentences, i)
                 for i, s in enumerate(sentences)
-                if not s.translation
+                if not s.translation or s.draft
             ]
             jobs = [job for job in jobs if job.key not in self._failed]
             if jobs:
@@ -293,7 +324,9 @@ class ReadingController(QObject):
         self._settle.start()
 
     @staticmethod
-    def _translation_job(book_id: int, code: str, sentences: list[Sentence], index: int) -> Job:
+    def _translation_job(
+        book_id: int, code: str, sentences: list[Sentence], index: int, draft: bool = False
+    ) -> Job:
         return Job(
             book_id,
             language_name(code),
@@ -301,6 +334,7 @@ class ReadingController(QObject):
             "",
             before=" ".join(s.text for s in sentences[max(0, index - 2) : index]),
             after=sentences[index + 1].text if index + 1 < len(sentences) else "",
+            draft=draft,
         )
 
     def _unit_job(self, index: int) -> Job | None:
@@ -311,7 +345,8 @@ class ReadingController(QObject):
         for sentence in unit:
             if not sentence.translation:
                 start = self._sentences.index(sentence)
-                job = self._translation_job(book_id, code, self._sentences, start)
+                heavy = self._ai.llm.heavy_translator
+                job = self._translation_job(book_id, code, self._sentences, start, draft=heavy)
                 return None if job.key in self._failed else job
         text = self._text(unit)
         if (book_id, text) in self._failed or self._db.analysis(book_id, text):
@@ -326,9 +361,14 @@ class ReadingController(QObject):
             return None
         if job := self._unit_job(self.index + 1):
             return job
+        if not self._backlog or self._quiet.isActive():
+            return None
+        if not self._ai.translator_ready:
+            self._ai.prepare_translator()
+            return None
         while self._backlog:
             job = self._backlog.popleft()
-            if not job.sentence.translation and job.key not in self._failed:
+            if (not job.sentence.translation or job.sentence.draft) and job.key not in self._failed:
                 return job
         return None
 
@@ -338,6 +378,10 @@ class ReadingController(QObject):
             return
         finished_book = self._backlog_book
         job = self._next_job()
+        background = job is not None and job.sentence is not None and not job.draft
+        steady, self._in_background = background and self._in_background, background
+        # Deixar o livro traduzindo não funciona com o computador suspenso.
+        keep_awake(background or self._ai.preparing_translator)
         if job is None:
             if finished_book is not None and not self._backlog and not self._ai.reserved:
                 self._backlog_book = None
@@ -347,14 +391,20 @@ class ReadingController(QObject):
             return
         self._running = job
         llm = self._ai.llm
+        started = time.monotonic()
 
         def work():
             try:
                 if job.sentence is not None:
-                    result = llm.translate(job.sentence.text, job.language, job.before, job.after)
+                    result = llm.translate(
+                        job.sentence.text, job.language, job.before, job.after, job.draft
+                    )
                 else:
                     result = llm.analyze(job.text, job.language, job.translation)
                 self._done.emit(job, result, "", False)
+                if steady:
+                    seconds = time.monotonic() - started
+                    self._pace = 0.9 * self._pace + 0.1 * seconds if self._pace else seconds
             except Exception as exc:
                 log.warning("Leitura: %s", exc)
                 self._done.emit(job, None, describe_error(exc), isinstance(exc, AIUnavailable))
@@ -375,9 +425,9 @@ class ReadingController(QObject):
         if error:
             self._on_failure(job, error, unavailable, current)
         elif job.sentence is not None:
-            job.sentence.translation = result
             sentence = job.sentence
-            self._db.save_translation(job.book_id, sentence.paragraph, sentence.position, result)
+            sentence.translation, sentence.draft = result, job.draft
+            self._db.save_translation(job.book_id, sentence.paragraph, sentence.position, result, job.draft)
             if current and self._sentences and sentence in self.unit:
                 self.content_changed.emit()
             self.library_changed.emit()
@@ -395,7 +445,7 @@ class ReadingController(QObject):
         self._failed.add(job.key)
         if unavailable:  # a fila de fundo espera; a frase aberta tenta de novo ao ser reaberta
             self._retry.start()
-            if job.sentence is not None:
+            if job.sentence is not None and not job.draft:
                 self._failed.discard(job.key)
                 self._backlog.appendleft(job)
         if current and job.key in self._keys(self.unit):
@@ -414,6 +464,24 @@ class ReadingController(QObject):
             self.error = ""
             self._failed -= self._keys(self.unit)
         self._ai.prepare()
+
+    def _hold(self) -> None:
+        """Alternar o modelo grande com o rápido custa caro: durante o uso, só o rápido trabalha."""
+        if self._ai.llm.heavy_translator:
+            self._quiet.start()
+
+    def _on_reserved(self) -> None:
+        if not self._ai.reserved and self._quiet.isActive():
+            self._hold()
+        self._settle.start()
+
+    def _on_translator_status(self, message: str) -> None:
+        self.translator_message = message
+        self.library_changed.emit()
+        if self._ai.translator_ready:
+            self._pump()
+        elif not self._ai.preparing_translator:
+            self._retry.start()
 
     def _on_prepared(self, error: str) -> None:
         self.content_changed.emit()

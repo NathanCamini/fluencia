@@ -94,6 +94,12 @@ CREATE INDEX IF NOT EXISTS idx_reviews_day ON reviews(day);
 CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id);
 """
 
+# Colunas criadas depois da primeira versão de cada tabela
+COLUMNS_ADDED = (
+    ("sentences", "draft INTEGER NOT NULL DEFAULT 0"),  # tradução provisória, do modelo rápido
+    ("books", "model TEXT NOT NULL DEFAULT ''"),  # IA que traduziu o livro inteiro
+)
+
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -108,6 +114,10 @@ class Database:
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
+        for table, column in COLUMNS_ADDED:
+            existing = {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}
+            if column.split()[0] not in existing:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         # Sobras de um encerramento abrupto antes da primeira fala
         self._db.execute("DELETE FROM sessions WHERE id NOT IN (SELECT session_id FROM utterances)")
 
@@ -174,12 +184,14 @@ class Database:
 
     # ---------- leitura ----------
 
-    def add_book(self, title: str, code: str, paragraphs: list[list[str]], translating: bool) -> int:
+    def add_book(
+        self, title: str, code: str, paragraphs: list[list[str]], translating: bool, model: str = ""
+    ) -> int:
         with self._db:
             self._db.execute("BEGIN")
             book_id = self._db.execute(
-                "INSERT INTO books (title, language_code, created_at, translating) VALUES (?,?,?,?)",
-                (title, code, _now(), translating),
+                "INSERT INTO books (title, language_code, created_at, translating, model) VALUES (?,?,?,?,?)",
+                (title, code, _now(), translating, model),
             ).lastrowid
             self._db.executemany(
                 "INSERT INTO sentences (book_id, paragraph, position, text) VALUES (?,?,?,?)",
@@ -195,7 +207,7 @@ class Database:
         """Livros com o total de frases, as já lidas e as já traduzidas."""
         return self._db.execute(
             """
-            SELECT b.*, COUNT(*) AS total, COUNT(s.translation) AS translated,
+            SELECT b.*, COUNT(*) AS total, SUM(s.translation IS NOT NULL AND s.draft = 0) AS translated,
                    SUM((s.paragraph, s.position) < (b.paragraph, b.position)) AS read
             FROM books b JOIN sentences s ON s.book_id = b.id
             GROUP BY b.id ORDER BY b.id DESC
@@ -207,7 +219,7 @@ class Database:
 
     def sentences(self, book_id: int) -> list[sqlite3.Row]:
         return self._db.execute(
-            "SELECT paragraph, position, text, translation FROM sentences WHERE book_id=?"
+            "SELECT paragraph, position, text, translation, draft FROM sentences WHERE book_id=?"
             " ORDER BY paragraph, position",
             (book_id,),
         ).fetchall()
@@ -221,11 +233,18 @@ class Database:
     def set_translating(self, book_id: int, translating: bool) -> None:
         self._db.execute("UPDATE books SET translating=? WHERE id=?", (translating, book_id))
 
-    def save_translation(self, book_id: int, paragraph: int, position: int, text: str) -> None:
+    def save_translation(self, book_id: int, paragraph: int, position: int, text: str, draft: bool) -> None:
         self._db.execute(
-            "UPDATE sentences SET translation=? WHERE book_id=? AND paragraph=? AND position=?",
-            (text, book_id, paragraph, position),
+            "UPDATE sentences SET translation=?, draft=? WHERE book_id=? AND paragraph=? AND position=?",
+            (text, draft, book_id, paragraph, position),
         )
+
+    def restart_translation(self, book_id: int, model: str) -> None:
+        """Marca tudo para traduzir de novo; o texto atual continua à vista até ser trocado."""
+        with self._db:
+            self._db.execute("BEGIN")
+            self._db.execute("UPDATE sentences SET draft=1 WHERE book_id=?", (book_id,))
+            self._db.execute("UPDATE books SET translating=1, model=? WHERE id=?", (model, book_id))
 
     def analysis(self, book_id: int, text: str) -> dict | None:
         row = self._db.execute(

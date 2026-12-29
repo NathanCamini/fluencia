@@ -16,7 +16,10 @@ class AI(QObject):
     prepared = Signal(str)  # erro, ou vazio
     reserved_changed = Signal()
 
+    translator_status = Signal(str)  # andamento do preparo do tradutor, erro ou vazio quando pronto
+
     _finished = Signal(str)
+    _translator_finished = Signal(str)
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -26,6 +29,9 @@ class AI(QObject):
         self.preparing = False
         self.error = ""
         self._reasons: set[str] = set()
+        self.translator_ready = not self.llm.heavy_translator
+        self.preparing_translator = False
+        self._translator_finished.connect(self._on_translator_finished, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._on_finished, Qt.ConnectionType.QueuedConnection)
 
     @property
@@ -57,3 +63,23 @@ class AI(QObject):
     def _on_finished(self, error: str) -> None:
         self.preparing, self.ready, self.error = False, not error, error
         self.prepared.emit(error)
+
+    def prepare_translator(self) -> None:
+        """Baixa o modelo do livro, quando ele não é o mesmo da conversa, sem prender o resto do app."""
+        if self.translator_ready or self.preparing_translator or not self.ready:
+            return
+        self.preparing_translator = True
+
+        def work():
+            try:
+                self.llm.translator.prepare(self.translator_status.emit)
+                self._translator_finished.emit("")
+            except Exception as exc:
+                log.warning("Tradutor do livro: %s", exc)
+                self._translator_finished.emit(describe_error(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_translator_finished(self, error: str) -> None:
+        self.preparing_translator, self.translator_ready = False, not error
+        self.translator_status.emit(error)

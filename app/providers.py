@@ -13,10 +13,12 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from .config import DATA_DIR, Config
+from .system import free_disk
 
 REALTIME_TIMEOUT = 15
 LOCAL_TIMEOUT = 90  # inclui carregar o modelo na placa de vídeo
 REVIEW_TIMEOUT = 600
+BOOK_TIMEOUT = 600  # o modelo do livro é grande e demora a carregar
 INCOMPLETE = "A avaliação veio incompleta e não foi salva. Tente novamente."
 
 
@@ -79,9 +81,10 @@ def _parse(text: str, schema: type[BaseModel]) -> BaseModel:
 
 
 class Ollama:
-    def __init__(self, url: str, model: str):
+    def __init__(self, url: str, model: str, timeout: float = LOCAL_TIMEOUT):
         self._url = url
         self.model = model
+        self._timeout = timeout
         self._http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _open(self, path: str, body: dict | None, timeout: float):
@@ -124,7 +127,7 @@ class Ollama:
 
     def warm_up(self) -> None:
         """Carrega o modelo na memória sem gerar texto."""
-        for _ in self._events("/api/chat", self._body([], num_ctx=8192), LOCAL_TIMEOUT):
+        for _ in self._events("/api/chat", self._body([], num_ctx=8192), self._timeout):
             pass
 
     def json(
@@ -134,7 +137,7 @@ class Ollama:
         system += f"\n\nResponda somente com JSON neste esquema: {json.dumps(shape, ensure_ascii=False)}"
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         body = self._body(messages, num_ctx=8192, num_predict=max_tokens, temperature=temperature)
-        parts = self._events("/api/chat", {**body, "format": shape}, LOCAL_TIMEOUT)
+        parts = self._events("/api/chat", {**body, "format": shape}, self._timeout)
         return _parse("".join(p["message"]["content"] for p in parts if "message" in p), schema)
 
     def text(self, system: str, user: str, on_delta: Callable[[str], None]) -> str:
@@ -196,9 +199,23 @@ class Ollama:
         if installed:
             return
         on_status("Baixando a IA, só nesta primeira vez…")
+        checked = False
         for _, done, total in self.pull():
+            if total > 2**30 and not checked:
+                checked = True
+                self._check_disk(total - done)
             if total:
                 on_status(f"Baixando a IA, só nesta primeira vez: {done * 100 // total}%")
+
+    @staticmethod
+    def _check_disk(needed: int) -> None:
+        folder = Path(os.environ.get("OLLAMA_MODELS") or Path.home() / ".ollama/models")
+        free = free_disk(folder)
+        if free < needed + 3 * 2**30:  # folga para o Windows
+            raise AIUnavailable(
+                f"Falta espaço no disco {folder.anchor} para baixar a IA: ela ocupa {needed / 1e9:.0f} GB"
+                f" e há {free / 1e9:.0f} GB livres."
+            )
 
     def pull(self) -> Iterator[tuple[str, int, int]]:
         """Baixa o modelo; se já existir, apenas confere."""

@@ -28,7 +28,7 @@ def main() -> int:
     llm = LLM(cfg)
 
     try:
-        for model in llm.local_models():
+        for model in [*llm.local_models(), *([llm.translator] if llm.heavy_translator else [])]:
             pull(model)
         print(f"Sugestões e dicas: {cfg.realtime_provider} / {cfg.realtime_model}")
         llm.warm_up()
