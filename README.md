@@ -1,4 +1,4 @@
-<img src="docs/logo.png" width="96" alt="">
+<img src="docs/logo.jpeg" height="220" alt="logo Fluencia">
 
 # Fluencia
 
