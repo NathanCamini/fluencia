@@ -880,7 +880,8 @@ class Tray(QSystemTrayIcon):
         on_top.toggled.connect(shell.set_on_top)
         self._menu.addAction("Configurações", lambda: subprocess.Popen(["notepad.exe", str(ENV_FILE)]))
         self._menu.addSeparator()
-        self._menu.addAction("Sair", QApplication.quit)
+        # exit, e não quit: quit pergunta às janelas, que recusam fechar para continuar na bandeja
+        self.quit_action = self._menu.addAction("Sair", lambda: QApplication.exit(0))
         self.setContextMenu(self._menu)
         self.activated.connect(self._on_activated)
         controller.state_changed.connect(self._on_state)

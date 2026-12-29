@@ -52,7 +52,7 @@ def main() -> int:
     if "--self-test" in sys.argv:
         from app.selftest import schedule
 
-        schedule(controller, shell, history, sys.argv[sys.argv.index("--self-test") + 1])
+        schedule(controller, shell, history, tray, sys.argv[sys.argv.index("--self-test") + 1])
     app.aboutToQuit.connect(shell.save_geometry)
     app.aboutToQuit.connect(history.save_geometry)
     app.aboutToQuit.connect(controller.shutdown)

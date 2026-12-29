@@ -6,6 +6,7 @@ Usado na geração do instalador. A pasta deve conter speech.wav (16 kHz, mono, 
 import time
 import traceback
 import wave
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -16,9 +17,10 @@ from .audio import FRAME, Segmenter
 from .controller import State
 
 
-def schedule(controller, shell, history, folder: str) -> None:
+def schedule(controller, shell, history, tray, folder: str) -> None:
     target = Path(folder)
     started = time.monotonic()
+    opened = datetime.now()
     timer = QTimer(controller, interval=500)
 
     def step() -> None:
@@ -26,7 +28,8 @@ def schedule(controller, shell, history, folder: str) -> None:
         if controller.state is State.LOADING and not failed:
             return
         timer.stop()
-        lines = [f"estado: {controller.state.name} | {controller.last_message}"]
+        lines = [f"janela pronta às {opened:%H:%M:%S.%f}"[:-4]]
+        lines += [f"estado: {controller.state.name} | {controller.last_message}"]
         try:
             assert not failed, "tempo esgotado"
             lines += _speech(controller, target / "speech.wav")
@@ -35,7 +38,7 @@ def schedule(controller, shell, history, folder: str) -> None:
         except Exception:
             lines.append(traceback.format_exc())
         (target / "report.txt").write_text("\n".join(lines), encoding="utf-8")
-        QApplication.quit()
+        tray.quit_action.trigger()  # confere também se "Sair" encerra o programa
 
     timer.timeout.connect(step)
     timer.start()
