@@ -2,8 +2,9 @@ name: Instalador
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
-    branches: ["build/**"]
+    paths-ignore: ["**.md"]
 
 permissions:
   contents: write
@@ -29,7 +30,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "1.0.${{ github.run_number }}" }
           & $iscc /Qp "/DVersion=$version" packaging\fluencia.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Item dist/Fluencia-Instalador.exe | Select-Object Name, Length
@@ -62,6 +63,13 @@ jobs:
           name: teste
           path: test/
           retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fluencia-Instalador
+          path: dist/Fluencia-Instalador.exe
+          compression-level: 0
+          retention-days: 14
 
       - name: Publicar a versão
         if: github.ref_type == 'tag'
