@@ -199,6 +199,7 @@ class Controller(QObject):
         self._setup_speech = ""
         self._pending: list = []
         self._lines: list[str] = []
+        self._asked: list[str] = []  # perguntas sugeridas nesta sessão
         self._stale = False  # há fala nova que as sugestões ainda não consideram
         self._mic_error = ""
 
@@ -341,7 +342,7 @@ class Controller(QObject):
             return
         self._suggesting, self._stale = True, False
         token, ctx = self._token, self._ctx
-        transcript = "\n".join(self._lines)
+        transcript, asked = "\n".join(self._lines), self._asked[-5:]
 
         def work():
             try:
@@ -349,6 +350,7 @@ class Controller(QObject):
                     ctx.topic,
                     ctx.language_name,
                     transcript,
+                    asked,
                     lambda items: self._suggesting_items.emit(token, items),
                 )
                 self._suggested.emit(token, items, "")
@@ -370,6 +372,7 @@ class Controller(QObject):
             self._suggest()
             return
         if items:
+            self._asked.append(items[0])
             self.suggestions_changed.emit(items)
             error = ""
         if self.state is State.LIVE:

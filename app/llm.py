@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Literal
 
 from pydantic import BaseModel
@@ -123,17 +123,16 @@ class LLM:
         topic: str,
         language: str,
         transcript: str,
+        asked: Collection[str] = (),
         on_items: Callable[[list[str]], None] = lambda _items: None,
     ) -> list[str]:
-        """Uma pergunta que puxa o assunto e duas falas prontas. on_items recebe as que já saíram."""
+        """Uma pergunta que puxa o assunto, diferente das de asked, e duas falas prontas.
+
+        on_items recebe as que já saíram, enquanto as outras são escritas.
+        """
         system = prompts.REALTIME_SYSTEM.format(language=language)
-        last = transcript.rpartition("\n")[2].strip()
-        # O Whisper fecha a frase com ponto; sem ele, ou com reticências, a fala parou no meio.
-        if last and (last.endswith(("...", "…")) or not last.endswith((".", "!", "?", "。", "！", "？"))):
-            reminder = prompts.REALTIME_UNFINISHED.format(last=last.rstrip(".… ")[-80:])
-        else:
-            reminder = prompts.REALTIME_REMINDER
-        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript), reminder=reminder)
+        seen = prompts.REALTIME_SEEN.format(questions=" ".join(asked)) if asked else ""
+        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript), seen=seen)
         shown = 0
 
         def on_text(text: str) -> None:
