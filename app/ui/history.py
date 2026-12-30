@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
@@ -62,8 +62,6 @@ class HistoryPage(Page):
     """Sessões de conversa: transcrição, edição e avaliação."""
 
     TITLE = "Histórico"
-    SIZE = QSize(940, 580)
-    MINIMUM = QSize(760, 460)
 
     def __init__(self, controller: Controller, cards: CardsController):
         super().__init__()

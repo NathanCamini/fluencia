@@ -317,8 +317,10 @@ def _screens(controller, shell, target: Path) -> list[str]:
     )
     controller.transcript_changed.emit(["Last summer I went to the beach."], "Every morning we walked to")
     controller.suggestions_changed.emit(["the market.", "After that, we went swimming.", "What I liked most was…"])
+    size = shell.main.size()
     for index, name in ((TALK, "conversa"), (HISTORY, "historico")):
         assert shell.open_tab(index)
+        assert shell.main.size() == size, f"a janela mudou de tamanho na aba {name}"
         QApplication.processEvents()
         assert shell.main.grab().save(str(target / f"{name}.png"))
     screen = QApplication.primaryScreen()
