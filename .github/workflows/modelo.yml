@@ -1,0 +1,16 @@
+name: Modelo
+on: {push: {branches: ["eval/**"]}}
+permissions: {contents: read}
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q pydantic python-dotenv; free -g; nproc
+      - run: |
+          curl -fsSL https://ollama.com/install.sh | sh >/dev/null 2>&1; (ollama list >/dev/null 2>&1 || (nohup ollama serve >/tmp/o.log 2>&1 &)); sleep 6
+          for m in gemma4:e2b-it-qat; do ollama pull $m >/dev/null 2>&1; done; ollama list
+      - run: python tmp_eval/eval5.py new
