@@ -4,6 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -21,8 +22,10 @@ from PySide6.QtWidgets import (
 from ..cards.controller import CardsController
 from ..languages import LANGUAGES, language_name
 from ..reading.controller import Mark, ReadingController
+from ..reading.pdf import PdfError, page_count
 from ..reading.segment import Token
 from .cards.create import CardDialog, Draft
+from .pages import PagesDialog
 from .theme import KIND_COLOR, KIND_LABEL, MUTED, SOFT, TEXT
 from .widgets import ActionButton, ElidedLabel, ItemDelegate, TabButton, label, separator
 from .window import Page
@@ -354,8 +357,17 @@ class LibraryView(QWidget):
             self.import_file(Path(path))
 
     def import_file(self, path: Path) -> None:
-        self._controller.import_pdf(path, self._code)
-        self._add.setEnabled(False)
+        """Mostra as páginas do PDF e importa as que a pessoa deixar."""
+        if self._controller.importing:
+            return
+        try:
+            dialog = PagesDialog(self.window(), path, page_count(path))
+        except PdfError as exc:
+            self._on_imported(0, str(exc))
+            return
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._controller.import_pdf(path, self._code, dialog.skipped)
+            self._add.setEnabled(False)
 
     def _on_imported(self, book_id: int, error: str) -> None:
         self.reload(book_id or None)
@@ -714,7 +726,8 @@ class ReadingPage(Page):
         if path:
             if self.reading:
                 self.show_library()
-            self.library.import_file(path)
+            # Depois do evento: a janela de páginas prenderia o programa de onde o arquivo foi arrastado.
+            QTimer.singleShot(0, lambda: self.library.import_file(path))
 
     @staticmethod
     def _dropped(event) -> Path | None:

@@ -23,9 +23,9 @@ O instalador não tem assinatura digital, então o Windows pode exibir um aviso.
 
 ## Usar
 
-**Conversa:** aperte **Iniciar** e diga o tema e o idioma, como “Vou falar sobre minhas férias em inglês”. O texto aparece no topo, e as sugestões mudam a cada pausa. Ao encerrar, a sessão vai para o **Histórico**, onde **Avaliar** mostra as correções.
+**Conversa:** aperte **Iniciar** e diga o tema e o idioma, como “Vou falar sobre minhas férias em inglês”. O texto aparece no topo, e, a cada pausa, aparecem uma pergunta para puxar o assunto e duas falas prontas para você dizer. Ao encerrar, a sessão vai para o **Histórico**, onde **Avaliar** mostra as correções.
 
-**Leitura:** arraste um PDF para a aba. O livro é traduzido em segundo plano enquanto você lê. PDFs escaneados precisam passar por OCR antes. Deixe o app aberto, mesmo escondido, e o computador não suspende enquanto houver livro sendo traduzido. Com o leitor em uso, a tradução do livro espera, e as frases abertas recebem uma versão rápida, refeita depois.
+**Leitura:** arraste um PDF para a aba e tire as páginas que não quer, como a capa e o índice. O livro é traduzido em segundo plano enquanto você lê. PDFs escaneados precisam passar por OCR antes. Deixe o app aberto, mesmo escondido, e o computador não suspende enquanto houver livro sendo traduzido. Com o leitor em uso, a tradução do livro espera, e as frases abertas recebem uma versão rápida, refeita depois.
 
 **Cartões:** na Leitura, **Adicionar ao baralho** (`A`) cria um cartão com a frase; no modo parágrafo, clique antes na frase. No Histórico, **Criar cartões** aceita um trecho, a sessão inteira ou as correções da avaliação, e pergunta se vai a sua fala, a versão corrigida ou as duas. Na aba, **Estudar** mostra os cartões do dia.
 
@@ -138,6 +138,7 @@ fluencia/
 │       ├── window.py       # janela com abas, arraste e confirmação
 │       ├── talk.py         # aba Conversa e barra compacta
 │       ├── reading.py      # aba Leitura
+│       ├── pages.py        # escolha das páginas do PDF
 │       ├── history.py      # aba Histórico
 │       ├── cards/          # aba Cartões: baralhos, estudo, navegador, criação e importação
 │       ├── shell.py        # passagem entre abas e janelas

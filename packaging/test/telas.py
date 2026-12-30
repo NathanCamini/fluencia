@@ -27,6 +27,7 @@ sys.modules["sounddevice"] = types.SimpleNamespace(RawInputStream=None, PortAudi
 
 import fake_ollama  # noqa: E402
 from PySide6.QtCore import QSettings, Qt  # noqa: E402
+from PySide6.QtGui import QFont, QPainter, QPdfWriter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import app.stt as stt  # noqa: E402
@@ -41,6 +42,7 @@ from app.controller import Controller  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.reading.controller import ReadingController  # noqa: E402
 from app.ui.cards.view import register_scheme  # noqa: E402
+from app.ui.pages import PagesDialog  # noqa: E402
 from app.ui.shell import Shell  # noqa: E402
 from app.ui.theme import STYLE  # noqa: E402
 from app.updater import Updater  # noqa: E402
@@ -97,6 +99,20 @@ shell.open_tab(1)
 shell.reading.open_book(reading.books()[0]["id"])
 wait(lambda: reading.translation and reading.analysis)
 picture("leitor")
+book = Path(data) / "livro.pdf"
+writer = QPdfWriter(str(book))
+painter = QPainter(writer)
+painter.setFont(QFont("Times", 22))
+for page in range(9):
+    if page:
+        writer.newPage()
+    painter.drawText(1200, 2400, "Capa" if page == 0 else f"Texto da página {page + 1}.")
+painter.end()
+dialog = PagesDialog(shell.main, book, 9)
+dialog.show()
+wait(lambda: dialog.list.item(8).data(Qt.ItemDataRole.DecorationRole))
+dialog.list.itemClicked.emit(dialog.list.item(0))
+assert dialog.grab().save(str(folder / "paginas.png"))
 print("OK:", ", ".join(sorted(path.name for path in folder.glob("*.png"))))
 sys.stdout.flush()
 os._exit(0)

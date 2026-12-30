@@ -1,6 +1,9 @@
+import http.client
 import json
+import logging
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -14,6 +17,8 @@ from pydantic import BaseModel, ValidationError
 
 from .config import DATA_DIR, Config
 from .system import free_disk
+
+log = logging.getLogger(__name__)
 
 REALTIME_TIMEOUT = 15
 LOCAL_TIMEOUT = 90  # inclui carregar o modelo na placa de vídeo
@@ -85,7 +90,36 @@ class Ollama:
         self._url = url
         self.model = model
         self._timeout = timeout
-        self._http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._socket: socket.socket | None = None  # conexão do último pedido
+        self._http = urllib.request.build_opener(urllib.request.ProxyHandler({}), self._handler())
+
+    def _handler(self) -> urllib.request.HTTPHandler:
+        """Guarda a conexão de cada pedido, para que ele possa ser interrompido de outra thread."""
+        owner = self
+
+        class Connection(http.client.HTTPConnection):
+            def connect(self) -> None:
+                super().connect()
+                owner._socket = self.sock
+
+        class Handler(urllib.request.HTTPHandler):
+            def http_open(self, request):
+                return self.do_open(Connection, request)
+
+        return Handler()
+
+    def release(self) -> None:
+        """Interrompe o que este modelo estiver gerando e o tira da memória."""
+        if self._socket is not None:
+            try:
+                self._socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # o pedido já tinha terminado
+        try:
+            for _ in self._events("/api/generate", {"model": self.model, "keep_alive": 0}, 30):
+                pass
+        except AIError as exc:
+            log.warning("Modelo do livro continua na memória: %s", exc)
 
     def _open(self, path: str, body: dict | None, timeout: float):
         request = urllib.request.Request(
@@ -131,14 +165,24 @@ class Ollama:
             pass
 
     def json(
-        self, system: str, user: str, schema: type[BaseModel], temperature: float, max_tokens: int = 300
+        self,
+        system: str,
+        user: str,
+        schema: type[BaseModel],
+        temperature: float,
+        max_tokens: int = 300,
+        on_text: Callable[[str], None] = lambda _text: None,
     ) -> BaseModel:
+        """on_text recebe a resposta escrita até o momento, ainda incompleta."""
         shape = _shape(schema)
         system += f"\n\nResponda somente com JSON neste esquema: {json.dumps(shape, ensure_ascii=False)}"
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         body = self._body(messages, num_ctx=8192, num_predict=max_tokens, temperature=temperature)
-        parts = self._events("/api/chat", {**body, "format": shape}, self._timeout)
-        return _parse("".join(p["message"]["content"] for p in parts if "message" in p), schema)
+        text = ""
+        for event in self._events("/api/chat", {**body, "format": shape}, self._timeout):
+            text += event.get("message", {}).get("content", "")
+            on_text(text)
+        return _parse(text, schema)
 
     def text(self, system: str, user: str, on_delta: Callable[[str], None]) -> str:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]

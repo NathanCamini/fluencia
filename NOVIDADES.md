@@ -1,5 +1,19 @@
 # Novidades
 
+## 29 de dezembro de 2026: conversa mais rápida e páginas do livro
+
+### Conversa
+
+- **Uma pergunta e duas falas.** A cada pausa, a primeira linha traz uma pergunta para puxar o assunto. As outras duas são falas suas, já no idioma do treino, prontas para dizer em voz alta.
+- **Aparecem uma a uma.** Você não espera mais as três ficarem prontas para ler a primeira.
+- **A conversa vem antes do livro.** Ao iniciar a conversa, a tradução do livro para na hora e libera a memória do computador. Ela volta sozinha 3 minutos depois que você termina.
+
+### Leitura
+
+- **Escolha as páginas.** Ao adicionar um PDF, o app mostra todas as páginas. Clique nas que não quer, como a capa e o índice. Com `Shift`, o clique vale para o intervalo; `Espaço` tira ou devolve a página marcada, e `Enter` adiciona o livro.
+- **Texto mais limpo.** O título e o autor repetidos no alto ou no pé das páginas não entram mais, e linhas curtas não quebram a frase no meio.
+- Os livros que já estavam na biblioteca não mudam. Para aproveitar, exclua o livro e adicione o PDF de novo.
+
 ## 29 de dezembro de 2026: janela do mesmo tamanho em todas as abas
 
 - A janela não muda mais de tamanho ao trocar de aba: todas usam o maior tamanho. Se você redimensionar pela borda, o novo tamanho vale para todas e continua ao reabrir o app.

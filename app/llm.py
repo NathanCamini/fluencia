@@ -1,7 +1,9 @@
-from collections.abc import Callable
-from typing import Annotated, Literal
+import json
+import re
+from collections.abc import Callable, Collection
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from . import prompts, providers
 from .config import Config
@@ -14,7 +16,9 @@ class SessionContext(BaseModel):
 
 
 class Suggestions(BaseModel):
-    suggestions: Annotated[list[str], Field(description="3 continuações")]
+    question: str
+    first: str
+    second: str
 
 
 class Translation(BaseModel):
@@ -64,6 +68,12 @@ def describe_error(exc: Exception) -> str:
     return f"Falha na IA ({type(exc).__name__})."
 
 
+def finished(text: str) -> list[str]:
+    """Valores já completos de um JSON que ainda está sendo escrito."""
+    values = re.findall(r'"\w+"\s*:\s*("(?:[^"\\]|\\.)*")', text)
+    return [value for v in values if (value := json.loads(v).strip())]
+
+
 def recent(transcript: str, limit: int = 12_000, step: int = 3_000) -> str:
     """Final da transcrição. O corte avança em blocos para o modelo local reaproveitar o cache."""
     excess = len(transcript) - limit
@@ -108,11 +118,35 @@ class LLM:
             language_name=result.language_name.strip(),
         )
 
-    def suggest(self, topic: str, language: str, transcript: str) -> list[str]:
+    def suggest(
+        self,
+        topic: str,
+        language: str,
+        transcript: str,
+        asked: Collection[str] = (),
+        on_items: Callable[[list[str]], None] = lambda _items: None,
+    ) -> list[str]:
+        """Uma pergunta que puxa o assunto, diferente das de asked, e duas falas prontas.
+
+        on_items recebe as que já saíram, enquanto as outras são escritas.
+        """
         system = prompts.REALTIME_SYSTEM.format(language=language)
-        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript))
-        result = self.realtime.json(system, user, Suggestions, temperature=0.7)
-        return [s.strip() for s in result.suggestions if s.strip()][:3]
+        seen = prompts.REALTIME_SEEN.format(questions=" ".join(asked)) if asked else ""
+        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript), seen=seen)
+        shown = 0
+
+        def on_text(text: str) -> None:
+            nonlocal shown
+            items = finished(text)
+            if len(items) > shown:
+                shown = len(items)
+                on_items(items)
+
+        # As sugestões aparecem uma a uma na IA local, que é a mais lenta; as outras respondem de uma vez.
+        options = {"on_text": on_text} if isinstance(self.realtime, providers.Ollama) else {}
+        result = self.realtime.json(system, user, Suggestions, temperature=0.7, **options)
+        items = (result.question, result.first, result.second)
+        return [item.strip() for item in items if item.strip()]
 
     def review_prompt(self, topic: str, language: str, transcript: str) -> tuple[str, str]:
         return (
