@@ -39,7 +39,15 @@ REALTIME_USER = """\
 <tema>{topic}</tema>
 <transcricao>
 {transcript}
-</transcricao>"""
+</transcricao>
+{reminder}"""
+
+# No fim do pedido, onde o modelo local presta mais atenção
+REALTIME_REMINDER = "first e second são falas da própria pessoa, em primeira pessoa (eu ou nós), e não conselhos para ela."
+REALTIME_UNFINISHED = (
+    "A última frase ficou pela metade: “{last}”. first e second são só o final que falta, "
+    "para ela dizer logo depois de “{last}”."
+)
 
 REVIEW_SYSTEM = """\
 Você é um professor experiente de {language} para falantes de {native}. Avalie a transcrição de uma sessão de fala espontânea do aluno.

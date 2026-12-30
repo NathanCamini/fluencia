@@ -127,7 +127,13 @@ class LLM:
     ) -> list[str]:
         """Uma pergunta que puxa o assunto e duas falas prontas. on_items recebe as que já saíram."""
         system = prompts.REALTIME_SYSTEM.format(language=language)
-        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript))
+        last = transcript.rpartition("\n")[2].strip()
+        # O Whisper fecha a frase com ponto; sem ele, ou com reticências, a fala parou no meio.
+        if last and (last.endswith(("...", "…")) or not last.endswith((".", "!", "?", "。", "！", "？"))):
+            reminder = prompts.REALTIME_UNFINISHED.format(last=last.rstrip(".… ")[-80:])
+        else:
+            reminder = prompts.REALTIME_REMINDER
+        user = prompts.REALTIME_USER.format(topic=topic, transcript=recent(transcript), reminder=reminder)
         shown = 0
 
         def on_text(text: str) -> None:
