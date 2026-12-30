@@ -5,7 +5,7 @@ log=[]; conf={"delay":0.03,"down":False,"badjson":set(),"models":["gemma4:e2b-it
 def answer(b):
     props=b["format"]["properties"]; user=b["messages"][-1]["content"]
     if "topic" in props: return {"topic":"minhas férias na Bahia","language_code":"en","language_name":"inglês"}
-    if "suggestions" in props: return {"suggestions":["The best part was…","After that, we left.","Honestly, I loved it."]}
+    if "question" in props: return {"question":"What was the best part?","continuation_1":"The best part was…","continuation_2":"After that, we left."}
     if "corrected" in props:
         t=user.split("<texto>\n")[1].split("\n</texto>")[0]
         return {"corrected":t.replace("I have went","I went"),"explanation":"Com tempo definido, use o passado simples.","translation":"PT: "+t}

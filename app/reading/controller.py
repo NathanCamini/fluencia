@@ -102,6 +102,7 @@ class ReadingController(QObject):
         self._retry.timeout.connect(self._try_again)
         self._quiet = QTimer(self, singleShot=True, interval=QUIET_MS)
         self._quiet.timeout.connect(self._pump)
+        self._interrupted = False  # a frase em tradução foi cortada para dar a vez a outra tarefa
         ai.prepared.connect(self._on_prepared)
         ai.translator_status.connect(self._on_translator_status, queued)
         ai.status.connect(lambda _: self.content_changed.emit(), queued)
@@ -430,8 +431,11 @@ class ReadingController(QObject):
 
     def _on_done(self, job: Job, result, error: str, unavailable: bool) -> None:
         self._running = None
+        interrupted, self._interrupted = self._interrupted, False
         current = self.book is not None and self.book["id"] == job.book_id
-        if error:
+        if error and interrupted:
+            self._backlog.appendleft(job)
+        elif error:
             self._on_failure(job, error, unavailable, current)
         elif job.sentence is not None:
             sentence = job.sentence
@@ -477,11 +481,24 @@ class ReadingController(QObject):
     def _hold(self) -> None:
         """Alternar o modelo grande com o rápido custa caro: durante o uso, só o rápido trabalha."""
         if self._ai.llm.heavy_translator:
+            if not self._quiet.isActive():
+                self._release()
             self._quiet.start()
 
+    def _release(self) -> None:
+        """Libera na hora o processador e a memória que o modelo grande ocupa."""
+        if not self._ai.translator_ready:  # não corta o download dele
+            return
+        job = self._running
+        self._interrupted = job is not None and job.sentence is not None and not job.draft
+        threading.Thread(target=self._ai.llm.translator.release, daemon=True).start()
+
     def _on_reserved(self) -> None:
-        if not self._ai.reserved and self._quiet.isActive():
-            self._hold()
+        if self._ai.llm.heavy_translator:
+            if self._ai.reserved:
+                self._release()
+            else:
+                self._quiet.start()
         self._settle.start()
 
     def _on_translator_status(self, message: str) -> None:

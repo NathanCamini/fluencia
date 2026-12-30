@@ -53,6 +53,7 @@ class Controller(QObject):
     _context = Signal(int, object, str)
     _live_text = Signal(int, str, str)
     _drained = Signal(int)
+    _suggesting_items = Signal(int, list)
     _suggested = Signal(int, list, str)
     _reviewed = Signal(int, str, str)
 
@@ -81,6 +82,7 @@ class Controller(QObject):
         self._context.connect(self._on_context, queued)
         self._live_text.connect(self._on_live_text, queued)
         self._drained.connect(self._on_drained, queued)
+        self._suggesting_items.connect(self._on_suggesting_items, queued)
         self._suggested.connect(self._on_suggested, queued)
         self._reviewed.connect(self._on_reviewed, queued)
 
@@ -343,13 +345,22 @@ class Controller(QObject):
 
         def work():
             try:
-                items = self._llm.suggest(ctx.topic, ctx.language_name, transcript)
+                items = self._llm.suggest(
+                    ctx.topic,
+                    ctx.language_name,
+                    transcript,
+                    lambda items: self._suggesting_items.emit(token, items),
+                )
                 self._suggested.emit(token, items, "")
             except Exception as exc:
                 log.exception("Falha nas sugestões")
                 self._suggested.emit(token, [], describe_error(exc))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_suggesting_items(self, token: int, items: list) -> None:
+        if token == self._token and self.state in (State.LIVE, State.PAUSED):
+            self.suggestions_changed.emit(items)
 
     def _on_suggested(self, token: int, items: list, error: str) -> None:
         self._suggesting = False
