@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -113,8 +114,8 @@ class ReadingController(QObject):
     def books(self) -> list:
         return self._db.books()
 
-    def import_pdf(self, path: Path, language: str = "") -> None:
-        """language vazio: identifica pelo texto."""
+    def import_pdf(self, path: Path, language: str = "", skipped: Collection[int] = ()) -> None:
+        """language vazio: identifica pelo texto. skipped são as páginas que ficam de fora, a partir de 0."""
         if self.importing:
             return
         self.importing = True
@@ -123,7 +124,7 @@ class ReadingController(QObject):
         def work():
             try:
                 title, paragraphs = extract(
-                    path, lambda n, total: self.import_status.emit(f"Lendo a página {n} de {total}")
+                    path, lambda n, total: self.import_status.emit(f"Lendo a página {n} de {total}"), skipped
                 )
                 code = language or detect(" ".join(paragraphs[:80]))
                 sentences = [split_sentences(p, code) for p in paragraphs]

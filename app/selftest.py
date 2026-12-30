@@ -16,12 +16,13 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEventLoop, QPoint, QPointF, QTimer
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from .audio import FRAME, Segmenter
 from .cards import media
 from .controller import State
+from .ui.pages import PagesDialog
 from .ui.shell import CARDS, HISTORY, READING, TALK
 
 
@@ -79,6 +80,17 @@ def _reading(reading, shell, target: Path) -> list[str]:
     assert shell.open_tab(READING)
     results: list[tuple[int, str]] = []
     reading.imported.connect(lambda book_id, error: results.append((book_id, error)))
+
+    def choose_pages() -> None:
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, PagesDialog) and dialog.list.item(1).data(Qt.ItemDataRole.DecorationRole):
+            watch.stop()
+            assert dialog.grab().save(str(target / "paginas.png"))
+            dialog.accept_button.click()
+
+    watch = QTimer(interval=200)
+    watch.timeout.connect(choose_pages)
+    watch.start()
     shell.reading.library.import_file(target / "book.pdf")
     _wait(lambda: results)
     assert not results[0][1], results[0][1]
