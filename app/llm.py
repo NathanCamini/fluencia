@@ -17,8 +17,8 @@ class SessionContext(BaseModel):
 
 class Suggestions(BaseModel):
     question: str
-    continuation_1: str
-    continuation_2: str
+    first: str
+    second: str
 
 
 class Translation(BaseModel):
@@ -140,7 +140,7 @@ class LLM:
         # As sugestões aparecem uma a uma na IA local, que é a mais lenta; as outras respondem de uma vez.
         options = {"on_text": on_text} if isinstance(self.realtime, providers.Ollama) else {}
         result = self.realtime.json(system, user, Suggestions, temperature=0.7, **options)
-        items = (result.question, result.continuation_1, result.continuation_2)
+        items = (result.question, result.first, result.second)
         return [item.strip() for item in items if item.strip()]
 
     def review_prompt(self, topic: str, language: str, transcript: str) -> tuple[str, str]:
